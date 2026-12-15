@@ -1,7 +1,7 @@
-```tsx
+
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useState, Suspense, type FormEvent } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabaseClient';
 import Input from '@/components/Input';
@@ -23,7 +23,6 @@ function ResetPasswordForm() {
 
     async function verifyResetLink() {
       try {
-        // Supabase PKCE flow: email link may contain ?code=...
         const code = searchParams.get('code');
 
         if (code) {
@@ -33,7 +32,6 @@ function ResetPasswordForm() {
           if (exchangeError) throw exchangeError;
         }
 
-        // Check whether a valid recovery session exists.
         const { data, error: sessionError } =
           await supabase.auth.getSession();
 
@@ -45,7 +43,10 @@ function ResetPasswordForm() {
           );
         }
 
-        if (active) setReady(true);
+        if (active) {
+          setReady(true);
+          setError(null);
+        }
       } catch (err: unknown) {
         if (active) {
           setError(
@@ -64,10 +65,9 @@ function ResetPasswordForm() {
     };
   }, [searchParams]);
 
-  async function handleSubmit(
-    e: React.FormEvent<HTMLFormElement>
-  ) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
     setError(null);
     setMessage(null);
 
@@ -84,12 +84,12 @@ function ResetPasswordForm() {
     setLoading(true);
 
     try {
-      const { data: sessionData, error: sessionError } =
+      const { data, error: sessionError } =
         await supabase.auth.getSession();
 
       if (sessionError) throw sessionError;
 
-      if (!sessionData.session) {
+      if (!data.session) {
         throw new Error(
           'Your reset session has expired. Please request a new reset email.'
         );
@@ -106,7 +106,9 @@ function ResetPasswordForm() {
 
       await supabase.auth.signOut();
 
-      setTimeout(() => router.replace('/login'), 2000);
+      setTimeout(() => {
+        router.replace('/login');
+      }, 2000);
     } catch (err: unknown) {
       setError(
         err instanceof Error
@@ -184,4 +186,3 @@ export default function ResetPasswordPage() {
     </Suspense>
   );
 }
-```
