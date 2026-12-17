@@ -1,10 +1,8 @@
+
 'use client';
 
-import { useState, ChangeEvent, FormEvent, useRef } from 'react';
-import Image from 'next/image';
+import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabaseClient';
-import Input from './Input';
-import SubmitButton from './SubmitButton';
 
 interface UserProfile {
   id: string;
@@ -14,134 +12,305 @@ interface UserProfile {
   avatar_url?: string | null;
 }
 
-interface Props {
+interface ProfileFormProps {
   user: UserProfile;
   refreshUser: () => Promise<void>;
 }
 
-export default function ProfileForm({ user, refreshUser }: Props) {
+export default function ProfileForm({
+  user,
+  refreshUser,
+}: ProfileFormProps) {
   const [fullName, setFullName] = useState(user.full_name ?? '');
-  const [email, setEmail] = useState(user.email);
+  const [email, setEmail] = useState(user.email ?? '');
+  const [avatarUrl, setAvatarUrl] = useState(user.avatar_url ?? '');
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState(user.avatar_url ?? null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const avatarInputRef = useRef<HTMLInputElement>(null);
 
-  const handleAvatarChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setFullName(user.full_name ?? '');
+    setEmail(user.email ?? '');
+    setAvatarUrl(user.avatar_url ?? '');
+  }, [user]);
+
+  const handleAvatarChange = (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+
+    setError('');
+    setMessage('');
+
+    if (!file) return;
+
+    const allowedTypes = [
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      setError('শুধু JPG, PNG, WEBP অথবা GIF ছবি ব্যবহার করুন।');
+      event.target.value = '';
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setError('ছবির সাইজ সর্বোচ্চ ৫ MB হতে পারবে।');
+      event.target.value = '';
+      return;
+    }
+
     setAvatarFile(file);
-    if (file) setAvatarPreview(URL.createObjectURL(file));
+    setAvatarUrl(URL.createObjectURL(file));
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const uploadAvatar = async (): Promise<string> => {
+    if (!avatarFile) return user.avatar_url ?? '';
+
+    const extension = avatarFile.name.split('.').pop()?.toLowerCase();
+
+    const allowedExtensions = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+
+    if (!extension || !allowedExtensions.includes(extension)) {
+      throw new Error('ছবির ফাইল ফরম্যাট সঠিক নয়।');
+    }
+
+    // INSERT Policy অনুযায়ী নিজের User ID-এর ফোল্ডারে Upload
+    const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('avatars')
+      .upload(filePath, avatarFile, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType: avatarFile.type,
+      });
+
+    if (uploadError) throw uploadError;
+
+    const { data } = supabase.storage
+      .from('avatars')
+      .getPublicUrl(filePath);
+
+    if (!data.publicUrl) {
+      throw new Error('ছবির URL পাওয়া যায়নি।');
+    }
+
+    return data.publicUrl;
+  };
+
+  const handleSubmit = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
+
     setLoading(true);
-    setError(null);
-    setSuccess(null);
+    setError('');
+    setMessage('');
 
     try {
-      let avatar_url = user.avatar_url ?? null;
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
 
-      // Upload new avatar if selected
+      if (sessionError) throw sessionError;
+
+      if (!session?.user || session.user.id !== user.id) {
+        throw new Error('আপনার সেশন পাওয়া যায়নি। আবার লগইন করুন।');
+      }
+
+      const trimmedName = fullName.trim();
+      const trimmedEmail = email.trim();
+
+      if (!trimmedName) {
+        throw new Error('আপনার পূর্ণ নাম লিখুন।');
+      }
+
+      if (!trimmedEmail) {
+        throw new Error('আপনার ইমেইল লিখুন।');
+      }
+
+      // নতুন Avatar Upload
+      let newAvatarUrl = user.avatar_url ?? '';
+
       if (avatarFile) {
-        const fileExt = avatarFile.name.split('.').pop();
-        const fileName = `${user.id}.${fileExt}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from('avatars')
-          .upload(fileName, avatarFile, { upsert: true });
-
-        if (uploadError) throw uploadError;
-
-        const { data: publicData } = supabase.storage
-          .from('avatars')
-          .getPublicUrl(fileName);
-
-        avatar_url = publicData?.publicUrl ?? null;
+        newAvatarUrl = await uploadAvatar();
       }
 
-      // Update user metadata
-      const { error: updateError } = await supabase.auth.updateUser({
+      // public.users টেবিলে Full Name Update
+      const { error: userError } = await supabase
+        .from('users')
+        .update({
+          full_name: trimmedName,
+        })
+        .eq('id', user.id);
+
+      if (userError) throw userError;
+
+      // Auth metadata-তে Avatar ও Full Name সংরক্ষণ
+      const metadataUpdate: {
         data: {
-          full_name: fullName,
-          role: user.role,
-          avatar_url,
+          full_name: string;
+          avatar_url: string;
+        };
+        email?: string;
+      } = {
+        data: {
+          full_name: trimmedName,
+          avatar_url: newAvatarUrl,
         },
-      });
-      if (updateError) throw updateError;
+      };
 
-      // Update email if changed
-      if (email !== user.email) {
-        const { error: emailError } = await supabase.auth.updateUser({ email });
-        if (emailError) throw emailError;
+      // Email পরিবর্তন করা হলে তবেই Auth Email Update
+      if (trimmedEmail !== user.email) {
+        metadataUpdate.email = trimmedEmail;
       }
 
-      setSuccess('Profile updated successfully!');
+      const { error: authError } = await supabase.auth.updateUser(
+        metadataUpdate
+      );
+
+      if (authError) throw authError;
+
+      setAvatarFile(null);
+      setAvatarUrl(newAvatarUrl);
+
       await refreshUser();
-    } catch (err: unknown) {
-      if (err instanceof Error) setError(err.message);
-      else setError('Something went wrong');
+
+      setMessage(
+        trimmedEmail !== user.email
+          ? 'প্রোফাইল আপডেট হয়েছে। নতুন ইমেইলে Confirmation সম্পন্ন করুন।'
+          : 'প্রোফাইল সফলভাবে আপডেট হয়েছে।'
+      );
+    } catch (err) {
+      console.error('Profile update error:', err);
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'প্রোফাইল আপডেট করা যায়নি।'
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-4 p-6 bg-white dark:bg-gray-800 rounded-2xl shadow-md max-w-md mx-auto"
-    >
-      <div className="flex flex-col items-center">
-        {avatarPreview ? (
-          <div
-            className="w-24 h-24 rounded-full overflow-hidden mb-2 cursor-pointer"
-            onClick={() => avatarInputRef.current?.click()}
-          >
-            <Image
-              src={avatarPreview}
-              alt="Avatar"
-              width={96}
-              height={96}
-              className="object-cover w-full h-full"
+    <form onSubmit={handleSubmit} className="space-y-5">
+
+      {/* Avatar Upload */}
+      <div className="flex flex-col items-center gap-3">
+        <div className="relative h-24 w-24 overflow-hidden rounded-full border bg-slate-100">
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt="Profile Avatar"
+              className="h-full w-full object-cover"
             />
-          </div>
-        ) : (
-          <div
-            className="w-24 h-24 bg-gray-300 dark:bg-gray-700 rounded-full mb-2 flex items-center justify-center cursor-pointer"
-            onClick={() => avatarInputRef.current?.click()}
-          >
-            <span className="text-gray-600 dark:text-gray-300 text-sm">No Avatar</span>
-          </div>
-        )}
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-3xl font-semibold text-slate-400">
+              {(fullName || email || 'U').charAt(0).toUpperCase()}
+            </div>
+          )}
+        </div>
+
+        <label className="cursor-pointer rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50">
+          ছবি পরিবর্তন করুন
+
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            onChange={handleAvatarChange}
+            className="hidden"
+            disabled={loading}
+          />
+        </label>
+
+        <p className="text-xs text-slate-500">
+          JPG, PNG, WEBP বা GIF — সর্বোচ্চ ৫ MB
+        </p>
+      </div>
+
+      {/* Full Name */}
+      <div>
+        <label className="mb-1 block text-sm font-medium text-slate-700">
+          পূর্ণ নাম
+        </label>
+
         <input
-          ref={avatarInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={handleAvatarChange}
+          type="text"
+          value={fullName}
+          onChange={(e) => setFullName(e.target.value)}
+          disabled={loading}
+          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-gray-100"
+          placeholder="আপনার নাম লিখুন"
         />
       </div>
 
-      <Input
-        label="Full Name"
-        type="text"
-        value={fullName}
-        onChange={(e) => setFullName(e.target.value)}
-      />
+      {/* Email */}
+      <div>
+        <label className="mb-1 block text-sm font-medium text-slate-700">
+          ইমেইল
+        </label>
 
-      <Input
-        label="Email"
-        type="email"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-      />
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          disabled={loading}
+          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-gray-100"
+          placeholder="আপনার ইমেইল"
+        />
 
-      {error && <p className="text-red-600 dark:text-red-400 text-sm">{error}</p>}
-      {success && <p className="text-green-600 dark:text-green-400 text-sm">{success}</p>}
+        <p className="mt-1 text-xs text-slate-500">
+          ইমেইল পরিবর্তন করলে নতুন ইমেইলে Confirmation আসতে পারে।
+        </p>
+      </div>
 
-      <SubmitButton loading={loading}>Save Changes</SubmitButton>
+      {/* Role: Read Only */}
+      <div>
+        <label className="mb-1 block text-sm font-medium text-slate-700">
+          Role
+        </label>
+
+        <input
+          type="text"
+          value={user.role}
+          disabled
+          className="w-full rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-500"
+        />
+      </div>
+
+      {/* Messages */}
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      {message && (
+        <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">
+          {message}
+        </div>
+      )}
+
+      {/* Submit */}
+      <button
+        type="submit"
+        disabled={loading}
+        className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {loading
+          ? 'আপডেট হচ্ছে...'
+          : 'পরিবর্তন সংরক্ষণ করুন'}
+      </button>
     </form>
   );
 }

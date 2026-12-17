@@ -1,3 +1,4 @@
+
 'use client';
 
 import { ReactNode, useEffect, useState } from 'react';
@@ -9,37 +10,89 @@ interface ProtectedRouteProps {
   allowedRoles?: ('student' | 'teacher' | 'admin')[];
 }
 
-export default function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
+export default function ProtectedRoute({
+  children,
+  allowedRoles,
+}: ProtectedRouteProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+
     const checkSession = async () => {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const session = sessionData.session;
+      try {
+        // Login Session যাচাই
+        const {
+          data: sessionData,
+          error: sessionError,
+        } = await supabase.auth.getSession();
 
-      if (!session) {
-        router.push('/login');
-        return;
+        if (sessionError) throw sessionError;
+
+        const session = sessionData.session;
+
+        if (!session) {
+          router.replace('/login');
+          return;
+        }
+
+        // সঠিক users টেবিল থেকে Role নেওয়া
+        const {
+          data: profile,
+          error: profileError,
+        } = await supabase
+          .from('users')
+          .select('id, email, role, full_name')
+          .eq('id', session.user.id)
+          .maybeSingle();
+
+        if (profileError) throw profileError;
+
+        const validRoles = ['student', 'teacher', 'admin'];
+
+        if (!profile || !validRoles.includes(profile.role)) {
+          router.replace('/unauthorized');
+          return;
+        }
+
+        // অনুমোদিত Role যাচাই
+        if (
+          allowedRoles &&
+          !allowedRoles.includes(
+            profile.role as 'student' | 'teacher' | 'admin'
+          )
+        ) {
+          router.replace('/unauthorized');
+          return;
+        }
+
+        if (active) {
+          setLoading(false);
+        }
+      } catch (error) {
+        console.error('ProtectedRoute error:', error);
+
+        if (active) {
+          router.replace('/unauthorized');
+        }
       }
-
-      const { data: userData } = await supabase
-        .from('users')
-        .select('role')
-        .eq('id', session.user.id)
-        .single();
-
-      if (!userData || (allowedRoles && !allowedRoles.includes(userData.role))) {
-        router.push('/unauthorized');
-        return;
-      }
-
-      setLoading(false);
     };
 
-    checkSession();
+    void checkSession();
+
+    return () => {
+      active = false;
+    };
   }, [router, allowedRoles]);
 
-  if (loading) return <div>Loading...</div>;
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-sm text-gray-500">
+        Loading...
+      </div>
+    );
+  }
+
   return <>{children}</>;
 }

@@ -1,38 +1,97 @@
+
 'use client';
 
-import { createContext, useContext, ReactNode, useState, useEffect } from 'react';
-import { supabase } from '@/lib/supabaseClient';
+import {
+  createContext,
+  useContext,
+  ReactNode,
+  useState,
+  useEffect,
+  useCallback,
+} from 'react';
 
-interface User {
-  id: string;
-  email?: string | null;
-  user_metadata?: {
-    full_name?: string | null;
-    avatar_url?: string | null;
-  };
-}
+import { User } from '@supabase/supabase-js';
+import { supabase } from '@/lib/supabaseClient';
 
 interface UserContextType {
   user: User | null;
   refreshUser: () => Promise<void>;
+  loading: boolean;
 }
 
 const UserContext = createContext<UserContextType | undefined>(undefined);
 
-export const UserProvider = ({ children }: { children: ReactNode }) => {
+export const UserProvider = ({
+  children,
+}: {
+  children: ReactNode;
+}) => {
   const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const refreshUser = async () => {
-    const { data } = await supabase.auth.getUser();
-    setUser(data.user as User | null);
-  };
+  // সর্বশেষ User তথ্য Refresh
+  const refreshUser = useCallback(async () => {
+    const { data, error } = await supabase.auth.getUser();
+
+    if (!error) {
+      setUser(data.user);
+    }
+  }, []);
 
   useEffect(() => {
-    refreshUser();
+    let mounted = true;
+
+    // প্রথমবার Login Session যাচাই
+    const loadInitialUser = async () => {
+      const { data, error } = await supabase.auth.getSession();
+
+      if (!mounted) return;
+
+      if (error) {
+        setUser(null);
+      } else {
+        setUser(data.session?.user ?? null);
+      }
+
+      setLoading(false);
+    };
+
+    void loadInitialUser();
+
+    // Login, Logout, Profile Update পর্যবেক্ষণ
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        if (!mounted) return;
+
+        setUser(session?.user ?? null);
+
+        if (
+          event === 'INITIAL_SESSION' ||
+          event === 'SIGNED_IN' ||
+          event === 'SIGNED_OUT' ||
+          event === 'USER_UPDATED'
+        ) {
+          setLoading(false);
+        }
+      }
+    );
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   return (
-    <UserContext.Provider value={{ user, refreshUser }}>
+    <UserContext.Provider
+      value={{
+        user,
+        refreshUser,
+        loading,
+      }}
+    >
       {children}
     </UserContext.Provider>
   );
@@ -40,6 +99,10 @@ export const UserProvider = ({ children }: { children: ReactNode }) => {
 
 export const useUser = () => {
   const context = useContext(UserContext);
-  if (!context) throw new Error("useUser must be used within UserProvider");
+
+  if (!context) {
+    throw new Error('useUser must be used within UserProvider');
+  }
+
   return context;
 };
