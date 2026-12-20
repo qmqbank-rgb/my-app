@@ -1,40 +1,99 @@
+
 "use client";
 
 import { motion } from "framer-motion";
+import { Mail, Phone, MapPin } from "lucide-react";
 import ContactForm from "@/components/ContactForm";
 
 export default function ContactPage() {
+  const supportEmail = "support@qmqbank.com";
+
   return (
-    <section className="bg-gray-900 text-white py-20">
-      <div className="max-w-6xl mx-auto px-6 grid md:grid-cols-2 gap-12">
-        {/* Left side - Contact Info */}
+    <section className="bg-gray-900 text-white min-h-screen py-20">
+      <div className="max-w-6xl mx-auto px-6 grid md:grid-cols-2 gap-12 items-start">
+
+        {/* Contact Information */}
         <motion.div
           initial={{ opacity: 0, x: -40 }}
           whileInView={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.6 }}
+          className="space-y-8"
         >
-          <h2 className="text-4xl font-bold mb-6">Contact Us</h2>
-          <p className="text-gray-400 mb-6">
-            Got a question or proposal? Reach out and let’s build something great together.
-          </p>
+          <div>
+            <h2 className="text-4xl font-bold mb-6 bg-gradient-to-r from-blue-400 via-purple-400 to-pink-400 bg-clip-text text-transparent">
+              Contact Us
+            </h2>
 
-          <ul className="space-y-4 text-gray-300 text-lg">
-            <li>📧 <span className="ml-2">support@yourdomain.com</span></li>
-            <li>📞 <span className="ml-2">+880 1234 567 890</span></li>
-            <li>📍 <span className="ml-2">Dhaka, Bangladesh</span></li>
-          </ul>
+            <p className="text-gray-400 leading-relaxed">
+              Have a question or need assistance? Contact the QmqBank
+              Support Team. We are here to help you.
+            </p>
+          </div>
 
-          {/* Example mailto button */}
+          <div className="space-y-6 text-gray-300">
+
+            {/* Support Email */}
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 flex items-center justify-center rounded-xl bg-blue-500/10 text-blue-400">
+                <Mail size={22} />
+              </div>
+
+              <div>
+                <p className="text-sm text-gray-500">Support Email</p>
+                <a
+                  href={`mailto:${supportEmail}`}
+                  className="hover:text-blue-400 transition break-all"
+                >
+                  {supportEmail}
+                </a>
+              </div>
+            </div>
+
+            {/* Phone Support */}
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 flex items-center justify-center rounded-xl bg-purple-500/10 text-purple-400">
+                <Phone size={22} />
+              </div>
+
+              <div>
+                <p className="text-sm text-gray-500">Phone Support</p>
+                <p>Contact via Email</p>
+              </div>
+            </div>
+
+            {/* Location */}
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 flex items-center justify-center rounded-xl bg-pink-500/10 text-pink-400">
+                <MapPin size={22} />
+              </div>
+
+              <div>
+                <p className="text-sm text-gray-500">Location</p>
+                <p>Bangladesh</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Email Button */}
           <a
-            href="mailto:info@myapp.com"
-            className="inline-block mt-6 px-6 py-3 bg-green-600 text-white rounded-lg shadow-md hover:bg-green-700 transition"
+            href={`mailto:${supportEmail}`}
+            className="inline-flex items-center gap-2 mt-4 px-6 py-3 bg-blue-600 text-white rounded-lg shadow-md hover:bg-blue-700 transition"
           >
+            <Mail size={18} />
             Email Us
           </a>
         </motion.div>
 
-        {/* Right side - Contact Form */}
-        <ContactForm />
+        {/* Contact Form */}
+        <motion.div
+          initial={{ opacity: 0, x: 40 }}
+          whileInView={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.6 }}
+          className="bg-gray-800/60 backdrop-blur-lg border border-gray-700 rounded-2xl p-6 md:p-8 shadow-lg"
+        >
+          <ContactForm />
+        </motion.div>
+
       </div>
     </section>
   );

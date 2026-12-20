@@ -82,9 +82,9 @@ export default function Home() {
               transition={{ duration: 1 }}
               className="absolute flex items-center justify-center w-full px-3"
             >
-              <h1 className="text-4xl sm:text-5xl md:text-6xl font-bold whitespace-normal text-center bg-clip-text text-transparent bg-gradient-to-r from-pink-500 via-yellow-400 to-green-400 drop-shadow-2xl animate-float">
-                স্বাগতম
-              </h1>
+              <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold whitespace-normal text-center leading-relaxed bg-clip-text text-transparent bg-gradient-to-r from-pink-500 via-yellow-400 to-green-400 drop-shadow-2xl animate-float">
+  السلام عليكم ورحمة الله. اهلا سهلا مرحبا
+</h1>
             </motion.div>
           )}
         </AnimatePresence>
