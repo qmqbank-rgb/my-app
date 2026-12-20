@@ -1,13 +1,15 @@
 
-'use client';
+"use client";
 
-import { ReactNode, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabaseClient';
+import { ReactNode, useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabaseClient";
+
+type UserRole = "student" | "teacher" | "admin" | "super_admin";
 
 interface ProtectedRouteProps {
   children: ReactNode;
-  allowedRoles?: ('student' | 'teacher' | 'admin')[];
+  allowedRoles?: UserRole[];
 }
 
 export default function ProtectedRoute({
@@ -15,67 +17,95 @@ export default function ProtectedRoute({
   allowedRoles,
 }: ProtectedRouteProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [loading, setLoading] = useState(true);
+  const [authorized, setAuthorized] = useState(false);
+
+  const allowedRolesKey = allowedRoles?.join(",") ?? "";
 
   useEffect(() => {
     let active = true;
 
     const checkSession = async () => {
+      setLoading(true);
+      setAuthorized(false);
+
       try {
-        // Login Session যাচাই
         const {
-          data: sessionData,
+          data: { session },
           error: sessionError,
         } = await supabase.auth.getSession();
 
         if (sessionError) throw sessionError;
 
-        const session = sessionData.session;
-
         if (!session) {
-          router.replace('/login');
+          router.replace("/login");
           return;
         }
 
-        // সঠিক users টেবিল থেকে Role নেওয়া
-        const {
-          data: profile,
-          error: profileError,
-        } = await supabase
-          .from('users')
-          .select('id, email, role, full_name')
-          .eq('id', session.user.id)
+        const { data: profile, error } = await supabase
+          .from("users")
+          .select("id, role, status")
+          .eq("id", session.user.id)
           .maybeSingle();
 
-        if (profileError) throw profileError;
+        if (error) throw error;
 
-        const validRoles = ['student', 'teacher', 'admin'];
+        const validRoles: UserRole[] = [
+          "student",
+          "teacher",
+          "admin",
+          "super_admin",
+        ];
 
-        if (!profile || !validRoles.includes(profile.role)) {
-          router.replace('/unauthorized');
+        if (!profile || !validRoles.includes(profile.role as UserRole)) {
+          router.replace("/unauthorized");
           return;
         }
 
-        // অনুমোদিত Role যাচাই
+        if (profile.status === "suspended" || profile.status === "rejected") {
+          router.replace("/unauthorized");
+          return;
+        }
+
+        const isActive =
+          profile.status === "active" || profile.status === "approved";
+
         if (
-          allowedRoles &&
-          !allowedRoles.includes(
-            profile.role as 'student' | 'teacher' | 'admin'
-          )
+          (profile.role === "admin" || profile.role === "super_admin") &&
+          profile.status !== "active"
         ) {
-          router.replace('/unauthorized');
+          router.replace("/unauthorized");
+          return;
+        }
+
+        const isPendingTeacher =
+          profile.role === "teacher" && !isActive;
+
+        if (
+          isPendingTeacher &&
+          pathname !== "/dashboard" &&
+          pathname !== "/dashboard/profile"
+        ) {
+          router.replace("/dashboard");
+          return;
+        }
+
+        if (
+          allowedRolesKey &&
+          !allowedRolesKey.split(",").includes(profile.role)
+        ) {
+          router.replace("/unauthorized");
           return;
         }
 
         if (active) {
+          setAuthorized(true);
           setLoading(false);
         }
       } catch (error) {
-        console.error('ProtectedRoute error:', error);
-
-        if (active) {
-          router.replace('/unauthorized');
-        }
+        console.error("ProtectedRoute error:", error);
+        if (active) router.replace("/unauthorized");
       }
     };
 
@@ -84,15 +114,17 @@ export default function ProtectedRoute({
     return () => {
       active = false;
     };
-  }, [router, allowedRoles]);
+  }, [router, pathname, allowedRolesKey]);
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-gray-500">
-        Loading...
+      <div className="flex min-h-[60vh] items-center justify-center text-sm text-gray-500">
+        যাচাই করা হচ্ছে...
       </div>
     );
   }
+
+  if (!authorized) return null;
 
   return <>{children}</>;
 }

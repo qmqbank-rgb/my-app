@@ -1,103 +1,498 @@
+
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState, useCallback } from "react";
+import { useRouter, usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { FiMenu, FiX, FiHome, FiUser, FiActivity, FiSettings } from "react-icons/fi";
+import {
+  FiMenu,
+  FiX,
+  FiHome,
+  FiUser,
+  FiBookOpen,
+  FiPlusCircle,
+  FiLogOut,
+  FiCheckCircle,
+  FiUsers,
+  FiShield,
+  FiClock,
+  FiSettings,
+} from "react-icons/fi";
+
+type UserRole =
+  | "admin"
+  | "super_admin"
+  | "teacher"
+  | "student"
+  | null;
 
 interface MenuItem {
   name: string;
   href: string;
   icon: React.ReactNode;
+  badge?: number;
 }
 
-export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+export default function DashboardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const router = useRouter();
+  const pathname = usePathname();
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
+  const [role, setRole] = useState<UserRole>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [roleLoading, setRoleLoading] = useState(true);
+
+  const [pendingTeachers, setPendingTeachers] = useState(0);
+  const [pendingQuestions, setPendingQuestions] = useState(0);
+
+  const loadUser = useCallback(async () => {
+    setRoleLoading(true);
+
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        setRole(null);
+        setStatus(null);
+        setRoleLoading(false);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("users")
+        .select("role,status")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      const validRoles: UserRole[] = [
+        "admin",
+        "super_admin",
+        "teacher",
+        "student",
+      ];
+
+      const userRole = validRoles.includes(data?.role as UserRole)
+        ? (data?.role as UserRole)
+        : null;
+
+      setRole(userRole);
+      setStatus(data?.status ?? null);
+    } catch (error) {
+      console.error("User loading error:", error);
+      setRole(null);
+      setStatus(null);
+    } finally {
+      setRoleLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadUser();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      void loadUser();
+    });
+
+    return () => subscription.unsubscribe();
+  }, [loadUser]);
+
+  const isActiveAccount = status === "active";
+
+  const isAdmin =
+    isActiveAccount &&
+    (role === "admin" || role === "super_admin");
+
+  const isSuperAdmin =
+    isActiveAccount && role === "super_admin";
+
+  const isApprovedTeacher =
+    role === "teacher" &&
+    (status === "approved" || status === "active");
+
+  const isStudent =
+    role === "student" && isActiveAccount;
+
+  const hasDashboardAccess =
+    isAdmin || isApprovedTeacher || isStudent;
+
+  // Admin-এর অপেক্ষমাণ আবেদন ও প্রশ্ন গণনা।
+  const loadPendingCounts = useCallback(async () => {
+    if (!isAdmin) {
+      setPendingTeachers(0);
+      setPendingQuestions(0);
+      return;
+    }
+
+    const [teacherResult, questionResult] = await Promise.all([
+      supabase
+        .from("users")
+        .select("id", { count: "exact", head: true })
+        .eq("role", "teacher")
+        .eq("status", "pending"),
+
+      supabase
+        .from("questions")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending"),
+    ]);
+
+    if (teacherResult.error) {
+      console.error("Pending teacher count error:", teacherResult.error);
+    } else {
+      setPendingTeachers(teacherResult.count ?? 0);
+    }
+
+    if (questionResult.error) {
+      console.error("Pending question count error:", questionResult.error);
+    } else {
+      setPendingQuestions(questionResult.count ?? 0);
+    }
+  }, [isAdmin]);
+
+  // প্রথমবার গণনা, Realtime আপডেট এবং পেজে ফিরে গণনা।
+  useEffect(() => {
+    if (!isAdmin) {
+      setPendingTeachers(0);
+      setPendingQuestions(0);
+      return;
+    }
+
+    void loadPendingCounts();
+
+    const channel = supabase
+      .channel("admin-pending-counts")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "users",
+        },
+        () => {
+          void loadPendingCounts();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "questions",
+        },
+        () => {
+          void loadPendingCounts();
+        }
+      )
+      .subscribe();
+
+    const handleFocus = () => {
+      void loadPendingCounts();
+    };
+
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      void supabase.removeChannel(channel);
+    };
+  }, [isAdmin, loadPendingCounts]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    router.push("/login");
+    router.replace("/login");
   };
 
+  const isWithin = (basePath: string) =>
+    pathname === basePath || pathname.startsWith(basePath + "/");
+
+  const canAccessCurrentRoute = (() => {
+    if (!hasDashboardAccess) return false;
+
+    if (
+      pathname === "/dashboard" ||
+      isWithin("/dashboard/profile")
+    ) {
+      return true;
+    }
+
+    if (isStudent) {
+      return (
+        pathname === "/dashboard/questions" ||
+        isWithin("/dashboard/questions/library") ||
+        isWithin("/dashboard/security-test")
+      );
+    }
+
+    if (isApprovedTeacher) {
+      return (
+        pathname === "/dashboard/questions" ||
+        isWithin("/dashboard/questions/new") ||
+        isWithin("/dashboard/questions/library") ||
+        isWithin("/dashboard/security-test")
+      );
+    }
+
+    if (isAdmin) {
+      const adminPaths = [
+        "/dashboard/overview",
+        "/dashboard/settings",
+        "/dashboard/transactions",
+        "/dashboard/users",
+        "/dashboard/question-access",
+        "/dashboard/question-settings",
+        "/dashboard/security-test",
+      ];
+
+      if (isSuperAdmin) {
+        adminPaths.push("/dashboard/admins");
+      }
+
+      return (
+        isWithin("/dashboard/questions") ||
+        adminPaths.some((path) => isWithin(path))
+      );
+    }
+
+    return false;
+  })();
+
+  useEffect(() => {
+    if (roleLoading) return;
+
+    if (!role) {
+      router.replace("/login");
+      return;
+    }
+
+    if (!canAccessCurrentRoute) {
+      router.replace("/dashboard");
+    }
+  }, [
+    roleLoading,
+    role,
+    status,
+    pathname,
+    canAccessCurrentRoute,
+    router,
+  ]);
+
   const menuItems: MenuItem[] = [
-    { name: "Overview", href: "/dashboard", icon: <FiHome /> },
-    { name: "Profile", href: "/dashboard/profile", icon: <FiUser /> },
-    { name: "Transactions", href: "/dashboard/transactions", icon: <FiActivity /> },
-    { name: "Settings", href: "/dashboard/settings", icon: <FiSettings /> },
-  ];
+  { name: "Dashboard", href: "/dashboard", icon: <FiHome /> },
+
+  ...(isAdmin || isApprovedTeacher
+    ? [{ name: "নতুন প্রশ্ন যোগ", href: "/dashboard/questions/new", icon: <FiPlusCircle /> }]
+    : []),
+
+  ...(isAdmin || isApprovedTeacher
+    ? [{ name: "প্রশ্নসমূহ", href: "/dashboard/questions", icon: <FiBookOpen /> }]
+    : []),
+
+  ...(isAdmin
+    ? [{ name: "প্রশ্ন অনুমোদন", href: "/dashboard/questions/approval", icon: <FiCheckCircle />, badge: pendingQuestions }]
+    : []),
+
+  ...(isStudent || isAdmin || isApprovedTeacher
+    ? [{ name: "প্রশ্ন লাইব্রেরি", href: "/dashboard/questions/library", icon: <FiBookOpen /> }]
+    : []),
+
+  ...(isAdmin
+    ? [{ name: "Teacher ও User", href: "/dashboard/users", icon: <FiUsers />, badge: pendingTeachers }]
+    : []),
+
+  ...(isSuperAdmin
+    ? [{ name: "Admin Management", href: "/dashboard/admins", icon: <FiShield /> }]
+    : []),
+
+  ...(isAdmin
+    ? [{ name: "প্রশ্ন দেখার সময় নিয়ন্ত্রণ", href: "/dashboard/question-access", icon: <FiClock /> }]
+    : []),
+
+  ...(isAdmin
+    ? [{ name: "প্রশ্ন ব্যাংক সেটিংস", href: "/dashboard/question-settings", icon: <FiSettings /> }]
+    : []),
+
+  { name: "Profile", href: "/dashboard/profile", icon: <FiUser /> },
+];
+
+  const roleLabel = roleLoading
+    ? "লোড হচ্ছে..."
+    : role === "super_admin"
+      ? isSuperAdmin
+        ? "Super Admin"
+        : "Super Admin — Inactive"
+      : role === "admin"
+        ? isAdmin
+          ? "Admin"
+          : "Admin — Inactive"
+        : role === "teacher"
+          ? isApprovedTeacher
+            ? "Teacher"
+            : status === "rejected"
+              ? "Teacher — Rejected"
+              : "Teacher — Pending"
+          : role === "student"
+            ? isStudent
+              ? "Student"
+              : "Student — Inactive"
+            : "User";
+
+  if (roleLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gray-100 dark:bg-gray-900">
+        <div className="text-center">
+          <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-4 border-gray-300 border-t-green-600" />
+          <p className="text-sm text-gray-600 dark:text-gray-300">
+            অ্যাকাউন্ট যাচাই হচ্ছে...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!role || !canAccessCurrentRoute) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gray-100 dark:bg-gray-900">
+        <div className="text-center">
+          <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-4 border-gray-300 border-t-green-600" />
+          <p className="text-sm text-gray-600 dark:text-gray-300">
+            প্রবেশাধিকার যাচাই হচ্ছে...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className={`${darkMode ? "dark" : ""}`}>
-      <div className="flex h-screen bg-gray-100 dark:bg-gray-900">
-        {/* Sidebar */}
+    <div className={darkMode ? "dark" : ""}>
+      <div className="flex min-h-screen bg-gray-100 dark:bg-gray-900">
         <aside
-          className={`fixed inset-y-0 left-0 z-20 w-64 transform bg-white dark:bg-gray-800 p-6 shadow-lg transition-transform duration-300 md:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-20 flex w-64 flex-col bg-white p-6 shadow-lg transition-transform duration-300 dark:bg-gray-800 md:translate-x-0 ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
-          <div className="flex items-center justify-between mb-8">
+          <div className="mb-8 flex items-center justify-between">
             <h1 className="text-2xl font-bold text-green-600 dark:text-green-400">
               QmqBank
             </h1>
-            <button className="md:hidden" onClick={() => setSidebarOpen(false)}>
+
+            <button
+              type="button"
+              className="text-gray-600 dark:text-gray-200 md:hidden"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close sidebar"
+            >
               <FiX size={24} />
             </button>
           </div>
 
-          <nav className="flex flex-col gap-4">
-            {menuItems.map((item) => (
-              <Link
-                key={item.name}
-                href={item.href}
-                className="flex items-center gap-3 p-2 rounded-lg hover:bg-green-50 dark:hover:bg-gray-700 transition text-gray-700 dark:text-gray-200"
-                onClick={() => setSidebarOpen(false)}
-              >
-                {item.icon} {item.name}
-              </Link>
-            ))}
+          <div className="mb-5 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500 dark:bg-gray-700 dark:text-gray-300">
+            {roleLabel}
+          </div>
 
-            <button
-              onClick={handleLogout}
-              className="mt-6 rounded-lg bg-red-500 px-3 py-2 text-white hover:bg-red-600 flex items-center justify-center gap-2 transition"
-            >
-              Logout
-            </button>
+          {!hasDashboardAccess && (
+            <div className="mb-4 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950 dark:text-yellow-200">
+              {role === "teacher" && status === "pending"
+                ? "আপনার শিক্ষক অ্যাকাউন্ট অনুমোদনের অপেক্ষায় আছে।"
+                : "আপনার অ্যাকাউন্ট বর্তমানে সক্রিয় নেই।"}
+            </div>
+          )}
+
+          <nav className="flex flex-1 flex-col gap-2">
+            {menuItems.map((item) => {
+              const isActive =
+                pathname === item.href ||
+                (item.href !== "/dashboard" &&
+                  pathname.startsWith(item.href + "/"));
+
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setSidebarOpen(false)}
+                  className={`flex items-center justify-between gap-3 rounded-lg p-3 text-sm font-medium transition ${
+                    isActive
+                      ? "bg-green-600 text-white"
+                      : "text-gray-700 hover:bg-green-50 dark:text-gray-200 dark:hover:bg-gray-700"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    {item.icon}
+                    <span>{item.name}</span>
+                  </span>
+
+                  {typeof item.badge === "number" && item.badge > 0 && (
+                    <span
+                      className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-red-600 px-2 text-xs font-bold text-white"
+                      aria-label={`${item.badge}টি অপেক্ষমাণ`}
+                    >
+                      {item.badge > 99 ? "99+" : item.badge}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
           </nav>
 
-          <div className="mt-6">
+          <div className="mt-6 space-y-3">
             <button
+              type="button"
               onClick={() => setDarkMode(!darkMode)}
-              className="w-full rounded-lg border px-3 py-2 text-sm transition"
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
             >
-              {darkMode ? "☀️ Light Mode" : "🌙 Dark Mode"}
+              {darkMode ? "Light Mode" : "Dark Mode"}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-500 px-3 py-2 text-sm text-white transition hover:bg-red-600"
+            >
+              <FiLogOut />
+              Logout
             </button>
           </div>
         </aside>
 
-        {/* Overlay for mobile */}
         {sidebarOpen && (
           <div
-            className="fixed inset-0 z-10 bg-black opacity-50 md:hidden"
+            className="fixed inset-0 z-10 bg-black/50 md:hidden"
             onClick={() => setSidebarOpen(false)}
           />
         )}
 
-        {/* Main Content */}
-        <div className="flex-1 flex flex-col ml-0 md:ml-64 transition-all duration-300">
-          {/* Top Navbar */}
-          <header className="flex items-center justify-between p-4 bg-white dark:bg-gray-800 shadow-md md:hidden">
-            <button onClick={() => setSidebarOpen(true)}>
-              <FiMenu size={24} />
+        <div className="flex min-w-0 flex-1 flex-col md:ml-64">
+          <header className="sticky top-0 z-10 flex items-center justify-between bg-white p-4 shadow-md dark:bg-gray-800 md:hidden">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open sidebar"
+            >
+              <FiMenu size={24} className="text-gray-700 dark:text-white" />
             </button>
+
             <h1 className="text-xl font-bold text-green-600 dark:text-green-400">
-              Dashboard
+              QmqBank
             </h1>
+
+            <div className="w-6" />
           </header>
 
-          <main className="flex-1 p-6 overflow-auto">{children}</main>
+          <main className="min-w-0 flex-1 overflow-x-clip p-4 md:p-6">
+            {children}
+          </main>
         </div>
       </div>
     </div>
