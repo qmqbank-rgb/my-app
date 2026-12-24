@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
 import { Extension } from "@tiptap/core";
@@ -40,6 +40,116 @@ interface QuestionEditorProps {
 
 const A4_HEIGHT_PX = (297 * 96) / 25.4;
 
+// Word থেকে Paste করা HTML পরিষ্কার এবং A4 উপযোগী করা
+function normalizeWordPaste(html: string): string {
+  if (typeof window === "undefined") return html;
+
+  const doc = new DOMParser().parseFromString(html, "text/html");
+
+  const pageBreakProperties = [
+    "page-break-before",
+    "page-break-after",
+    "page-break-inside",
+    "break-before",
+    "break-after",
+    "break-inside",
+    "mso-break-type",
+    "mso-pagination",
+  ];
+
+  // Word-এর Page Break এবং Section Break নির্দেশনা সরানো
+  doc.body.querySelectorAll<HTMLElement>("[style]").forEach((element) => {
+    pageBreakProperties.forEach((property) => {
+      element.style.removeProperty(property);
+    });
+
+    // Word-এর empty page-break element পরিষ্কার
+    if (
+      ["BR", "DIV", "P"].includes(element.tagName) &&
+      !element.textContent?.trim() &&
+      !element.querySelector("img, table")
+    ) {
+      const remainingStyle = element.getAttribute("style") || "";
+
+      if (
+        /mso-break-type|page-break|break-before|break-after/i.test(
+          remainingStyle
+        )
+      ) {
+        element.remove();
+      }
+    }
+  });
+
+  // Word-এর টেবিলের নির্দিষ্ট Width / Height সরানো
+  doc.body.querySelectorAll<HTMLElement>(
+    "table, colgroup, col, tr, td, th"
+  ).forEach((element) => {
+    [
+      "width",
+      "min-width",
+      "max-width",
+      "height",
+      "min-height",
+      "max-height",
+    ].forEach((property) => {
+      element.style.removeProperty(property);
+    });
+
+    element.removeAttribute("width");
+    element.removeAttribute("height");
+  });
+
+  // Word-এর Column Width যেন A4 পেজের বাইরে না যায়
+  doc.body.querySelectorAll("table").forEach((tableElement) => {
+    const table = tableElement as HTMLTableElement;
+
+    // Word-এর colgroup/col-এ থাকা স্থির কলাম প্রস্থ বাদ
+    table.querySelectorAll("colgroup").forEach((colgroup) => {
+      colgroup.remove();
+    });
+
+    table.style.setProperty("width", "100%");
+    table.style.setProperty("max-width", "100%");
+    table.style.setProperty("min-width", "0");
+    table.style.setProperty("table-layout", "auto");
+    table.style.setProperty("border-collapse", "collapse");
+    table.style.setProperty("margin", "10px 0");
+
+    // প্রতিটি Cell-এর অতিরিক্ত মাপ ও Padding ঠিক করা
+    table.querySelectorAll("td, th").forEach((cellElement) => {
+      const cell = cellElement as HTMLElement;
+
+      cell.style.removeProperty("width");
+      cell.style.removeProperty("min-width");
+      cell.style.removeProperty("max-width");
+      cell.style.removeProperty("height");
+      cell.style.removeProperty("min-height");
+      cell.style.removeProperty("max-height");
+
+      cell.style.setProperty("min-width", "0");
+      cell.style.setProperty("max-width", "100%");
+      cell.style.setProperty("height", "auto");
+      cell.style.setProperty("padding", "4px");
+      cell.style.setProperty("vertical-align", "top");
+      cell.style.setProperty("overflow-wrap", "anywhere");
+      cell.style.setProperty("word-break", "normal");
+    });
+
+    // Word-এর নির্দিষ্ট Row Height বাদ
+    table.querySelectorAll("tr").forEach((rowElement) => {
+      const row = rowElement as HTMLElement;
+
+      row.style.removeProperty("height");
+      row.style.removeProperty("min-height");
+      row.style.removeProperty("max-height");
+      row.style.setProperty("height", "auto");
+    });
+  });
+
+  return doc.body.innerHTML;
+}
+
 // Text Direction: Paragraph, Heading এবং List-এ RTL/LTR
 const TextDirection = Extension.create({
   name: "textDirection",
@@ -54,14 +164,11 @@ const TextDirection = Extension.create({
           "orderedList",
           "listItem",
         ],
-
         attributes: {
           dir: {
             default: "ltr",
-
             parseHTML: (element: HTMLElement) =>
               element.getAttribute("dir") || "ltr",
-
             renderHTML: (attributes: { dir?: string }) => ({
               dir: attributes.dir || "ltr",
             }),
@@ -80,14 +187,11 @@ const QuestionFont = Extension.create({
     return [
       {
         types: ["textStyle"],
-
         attributes: {
           fontFamily: {
             default: null,
-
             parseHTML: (element: HTMLElement) =>
               element.style.fontFamily || null,
-
             renderHTML: (attributes: {
               fontFamily?: string | null;
             }) =>
@@ -98,10 +202,8 @@ const QuestionFont = Extension.create({
 
           fontSize: {
             default: null,
-
             parseHTML: (element: HTMLElement) =>
               element.style.fontSize || null,
-
             renderHTML: (attributes: {
               fontSize?: string | null;
             }) =>
@@ -123,14 +225,11 @@ const QuestionOrderedList = Extension.create({
     return [
       {
         types: ["orderedList"],
-
         attributes: {
           listStyle: {
             default: "decimal",
-
             parseHTML: (element: HTMLElement) =>
               element.getAttribute("data-list-style") || "decimal",
-
             renderHTML: (attributes: { listStyle?: string }) => ({
               "data-list-style": attributes.listStyle || "decimal",
             }),
@@ -149,14 +248,11 @@ const QuestionLineSpacing = Extension.create({
     return [
       {
         types: ["paragraph", "heading", "listItem"],
-
         attributes: {
           lineHeight: {
             default: null,
-
             parseHTML: (element: HTMLElement) =>
               element.style.lineHeight || null,
-
             renderHTML: (attributes: {
               lineHeight?: string | null;
             }) =>
@@ -217,6 +313,9 @@ export default function QuestionEditor({
 }: QuestionEditorProps) {
   const [pageCount, setPageCount] = useState(1);
 
+  // A4 পেজের মার্জিন: ০ থেকে ১৪ মিমি
+  const [pageMargin, setPageMargin] = useState(14);
+
   const editor = useEditor({
     immediatelyRender: false,
 
@@ -269,13 +368,17 @@ export default function QuestionEditor({
         class: "question-editor-content outline-none",
         spellcheck: "false",
       },
+
+      // Word থেকে Paste করার সময় HTML Normalize
+      transformPastedHTML: (html) => normalizeWordPaste(html),
     },
 
     onUpdate: ({ editor }) => {
       onChange?.(editor.getHTML(), editor.getJSON());
     },
   });
-    // বাইরের content পরিবর্তন হলে Editor-এ আপডেট
+
+  // বাইরের content পরিবর্তন হলে Editor-এ আপডেট
   useEffect(() => {
     if (!editor) return;
 
@@ -302,7 +405,6 @@ export default function QuestionEditor({
     updatePageCount();
 
     const resizeObserver = new ResizeObserver(updatePageCount);
-
     resizeObserver.observe(element);
 
     const mutationObserver = new MutationObserver(updatePageCount);
@@ -319,7 +421,6 @@ export default function QuestionEditor({
     return () => {
       resizeObserver.disconnect();
       mutationObserver.disconnect();
-
       window.removeEventListener("resize", updatePageCount);
     };
   }, [editor]);
@@ -408,7 +509,7 @@ export default function QuestionEditor({
       {/* Sticky Main Toolbar */}
       <div className="question-toolbar sticky top-14 z-30 border-b border-gray-200 bg-white shadow-md dark:border-gray-700 dark:bg-gray-900 md:top-0">
 
-        {/* Font Toolbar */}
+        {/* Font এবং Page Margin Toolbar */}
         <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 p-3 dark:border-gray-700">
 
           <select
@@ -501,12 +602,35 @@ export default function QuestionEditor({
             <option value="28px">28</option>
             <option value="32px">32</option>
           </select>
+
+          {/* A4 Page Margin Control */}
+          <label className="flex flex-wrap items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700">
+            <span className="font-medium">পেজ মার্জিন</span>
+
+            <input
+              type="range"
+              min="0"
+              max="14"
+              step="1"
+              value={pageMargin}
+              disabled={!editable}
+              onChange={(e) =>
+                setPageMargin(Number(e.target.value))
+              }
+              className="w-24 cursor-pointer accent-green-600"
+              title="০ থেকে ১৪ মিমি পর্যন্ত পেজ মার্জিন"
+            />
+
+            <span className="min-w-12 font-semibold text-green-700">
+              {pageMargin} মিমি
+            </span>
+          </label>
         </div>
 
         {/* Formatting Toolbar */}
         <div className="flex flex-nowrap items-center gap-2 overflow-x-auto whitespace-nowrap p-3">
 
-          {/* 1. Alignment */}
+          {/* Alignment */}
           <ToolButton
             editor={editor}
             label="Align Left"
@@ -539,7 +663,7 @@ export default function QuestionEditor({
             }
           />
 
-          {/* 2. Bold */}
+          {/* Bold */}
           <ToolButton
             editor={editor}
             label="B"
@@ -549,7 +673,7 @@ export default function QuestionEditor({
             }
           />
 
-          {/* 3. Italic */}
+          {/* Italic */}
           <ToolButton
             editor={editor}
             label="I"
@@ -559,7 +683,7 @@ export default function QuestionEditor({
             }
           />
 
-          {/* 4. Underline */}
+          {/* Underline */}
           <ToolButton
             editor={editor}
             label="U"
@@ -569,7 +693,7 @@ export default function QuestionEditor({
             }
           />
 
-          {/* 5. RTL / LTR */}
+          {/* RTL / LTR */}
           <ToolButton
             editor={editor}
             label="RTL →"
@@ -582,7 +706,7 @@ export default function QuestionEditor({
             onClick={() => setDirection("ltr")}
           />
 
-          {/* 6. Line Spacing */}
+          {/* Line Spacing */}
           <select
             title="Line Spacing"
             defaultValue="1.9"
@@ -792,7 +916,14 @@ export default function QuestionEditor({
       </div>
 
       {/* A4 Editor Area */}
-      <div className="question-editor-viewport overflow-x-auto bg-gray-200 p-3 sm:p-5">
+      <div
+        className="question-editor-viewport overflow-x-auto bg-gray-200 p-3 sm:p-5"
+        style={
+          {
+            "--question-page-margin": `${pageMargin}mm`,
+          } as CSSProperties
+        }
+      >
         <EditorContent editor={editor} />
       </div>
 
@@ -820,7 +951,7 @@ export default function QuestionEditor({
           min-height: 297mm;
           box-sizing: border-box;
           margin: 0 auto;
-          padding: 14mm;
+          padding: var(--question-page-margin, 14mm);
           color: #1f2937;
           font-size: 16px;
           font-family: "Noto Serif Bengali", serif;
@@ -966,20 +1097,32 @@ export default function QuestionEditor({
           color: #64748b;
         }
 
+        /* Word Table: A4-এর ভেতরে স্বাভাবিক প্রস্থ */
         .question-editor-content table {
           border-collapse: collapse;
           width: 100%;
-          margin: 15px 0;
-          table-layout: fixed;
-          overflow: hidden;
+          max-width: 100%;
+          min-width: 0;
+          margin: 10px 0;
+          table-layout: auto;
+          overflow: visible;
+        }
+
+        .question-editor-content .tableWrapper {
+          width: 100%;
+          max-width: 100%;
+          overflow-x: visible;
         }
 
         .question-editor-content td,
         .question-editor-content th {
           border: 1px solid #9ca3af;
-          padding: 8px;
+          padding: 4px;
           vertical-align: top;
-          min-width: 50px;
+          min-width: 0;
+          max-width: 100%;
+          overflow-wrap: anywhere;
+          word-break: normal;
         }
 
         .question-editor-content th {
@@ -1033,6 +1176,11 @@ export default function QuestionEditor({
             min-width: 210mm;
             box-shadow: none;
             margin: 0;
+          }
+
+          .question-editor-content table {
+            max-width: 100%;
+            table-layout: auto;
           }
         }
       `}</style>
