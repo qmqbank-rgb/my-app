@@ -150,19 +150,26 @@ export default function DashboardLayout({
     ]);
 
     if (teacherResult.error) {
-      console.error("Pending teacher count error:", teacherResult.error);
+      console.error(
+        "Pending teacher count error:",
+        teacherResult.error
+      );
     } else {
       setPendingTeachers(teacherResult.count ?? 0);
     }
 
     if (questionResult.error) {
-      console.error("Pending question count error:", questionResult.error);
+      console.error(
+        "Pending question count error:",
+        questionResult.error
+      );
     } else {
       setPendingQuestions(questionResult.count ?? 0);
     }
   }, [isAdmin]);
 
-  // প্রথমবার গণনা, Realtime আপডেট এবং পেজে ফিরে গণনা।
+  // Pending count: প্রথমবার, Realtime, Route change,
+  // Browser focus এবং প্রতি ১০ সেকেন্ডে স্বয়ংক্রিয় আপডেট।
   useEffect(() => {
     if (!isAdmin) {
       setPendingTeachers(0);
@@ -196,19 +203,39 @@ export default function DashboardLayout({
           void loadPendingCounts();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          void loadPendingCounts();
+        }
+      });
 
-    const handleFocus = () => {
-      void loadPendingCounts();
+    const handleRefresh = () => {
+      if (document.visibilityState === "visible") {
+        void loadPendingCounts();
+      }
     };
 
-    window.addEventListener("focus", handleFocus);
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleRefresh);
+
+    const refreshInterval = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadPendingCounts();
+      }
+    }, 10000);
 
     return () => {
-      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener(
+        "visibilitychange",
+        handleRefresh
+      );
+
+      window.clearInterval(refreshInterval);
+
       void supabase.removeChannel(channel);
     };
-  }, [isAdmin, loadPendingCounts]);
+  }, [isAdmin, loadPendingCounts, pathname]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -290,42 +317,100 @@ export default function DashboardLayout({
   ]);
 
   const menuItems: MenuItem[] = [
-  { name: "Dashboard", href: "/dashboard", icon: <FiHome /> },
+    {
+      name: "Dashboard",
+      href: "/dashboard",
+      icon: <FiHome />,
+    },
 
-  ...(isAdmin || isApprovedTeacher
-    ? [{ name: "নতুন প্রশ্ন যোগ", href: "/dashboard/questions/new", icon: <FiPlusCircle /> }]
-    : []),
+    ...(isAdmin || isApprovedTeacher
+      ? [
+          {
+            name: "নতুন প্রশ্ন যোগ",
+            href: "/dashboard/questions/new",
+            icon: <FiPlusCircle />,
+          },
+        ]
+      : []),
 
-  ...(isAdmin || isApprovedTeacher
-    ? [{ name: "প্রশ্নসমূহ", href: "/dashboard/questions", icon: <FiBookOpen /> }]
-    : []),
+    ...(isAdmin || isApprovedTeacher
+      ? [
+          {
+            name: "প্রশ্নসমূহ",
+            href: "/dashboard/questions",
+            icon: <FiBookOpen />,
+          },
+        ]
+      : []),
 
-  ...(isAdmin
-    ? [{ name: "প্রশ্ন অনুমোদন", href: "/dashboard/questions/approval", icon: <FiCheckCircle />, badge: pendingQuestions }]
-    : []),
+    ...(isAdmin
+      ? [
+          {
+            name: "প্রশ্ন অনুমোদন",
+            href: "/dashboard/questions/approval",
+            icon: <FiCheckCircle />,
+            badge: pendingQuestions,
+          },
+        ]
+      : []),
 
-  ...(isStudent || isAdmin || isApprovedTeacher
-    ? [{ name: "প্রশ্ন লাইব্রেরি", href: "/dashboard/questions/library", icon: <FiBookOpen /> }]
-    : []),
+    ...(isStudent || isAdmin || isApprovedTeacher
+      ? [
+          {
+            name: "প্রশ্ন লাইব্রেরি",
+            href: "/dashboard/questions/library",
+            icon: <FiBookOpen />,
+          },
+        ]
+      : []),
 
-  ...(isAdmin
-    ? [{ name: "Teacher ও User", href: "/dashboard/users", icon: <FiUsers />, badge: pendingTeachers }]
-    : []),
+    ...(isAdmin
+      ? [
+          {
+            name: "Teacher ও User",
+            href: "/dashboard/users",
+            icon: <FiUsers />,
+            badge: pendingTeachers,
+          },
+        ]
+      : []),
 
-  ...(isSuperAdmin
-    ? [{ name: "Admin Management", href: "/dashboard/admins", icon: <FiShield /> }]
-    : []),
+    ...(isSuperAdmin
+      ? [
+          {
+            name: "Admin Management",
+            href: "/dashboard/admins",
+            icon: <FiShield />,
+          },
+        ]
+      : []),
 
-  ...(isAdmin
-    ? [{ name: "প্রশ্ন দেখার সময় নিয়ন্ত্রণ", href: "/dashboard/question-access", icon: <FiClock /> }]
-    : []),
+    ...(isAdmin
+      ? [
+          {
+            name: "প্রশ্ন দেখার সময় নিয়ন্ত্রণ",
+            href: "/dashboard/question-access",
+            icon: <FiClock />,
+          },
+        ]
+      : []),
 
-  ...(isAdmin
-    ? [{ name: "প্রশ্ন ব্যাংক সেটিংস", href: "/dashboard/question-settings", icon: <FiSettings /> }]
-    : []),
+    ...(isAdmin
+      ? [
+          {
+            name: "প্রশ্ন ব্যাংক সেটিংস",
+            href: "/dashboard/question-settings",
+            icon: <FiSettings />,
+          },
+        ]
+      : []),
 
-  { name: "Profile", href: "/dashboard/profile", icon: <FiUser /> },
-];
+    {
+      name: "Profile",
+      href: "/dashboard/profile",
+      icon: <FiUser />,
+    },
+  ];
 
   const roleLabel = roleLoading
     ? "লোড হচ্ছে..."
@@ -433,14 +518,15 @@ export default function DashboardLayout({
                     <span>{item.name}</span>
                   </span>
 
-                  {typeof item.badge === "number" && item.badge > 0 && (
-                    <span
-                      className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-red-600 px-2 text-xs font-bold text-white"
-                      aria-label={`${item.badge}টি অপেক্ষমাণ`}
-                    >
-                      {item.badge > 99 ? "99+" : item.badge}
-                    </span>
-                  )}
+                  {typeof item.badge === "number" &&
+                    item.badge > 0 && (
+                      <span
+                        className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-red-600 px-2 text-xs font-bold text-white"
+                        aria-label={`${item.badge}টি অপেক্ষমাণ`}
+                      >
+                        {item.badge > 99 ? "99+" : item.badge}
+                      </span>
+                    )}
                 </Link>
               );
             })}
