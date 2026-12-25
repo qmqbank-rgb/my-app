@@ -4,7 +4,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
-import { Extension } from "@tiptap/core";
+import { Extension, Mark } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
 import TextAlign from "@tiptap/extension-text-align";
@@ -20,6 +20,7 @@ import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import { TextStyle } from "@tiptap/extension-text-style";
 import { Table } from "@tiptap/extension-table";
+import { convertBijoyToUnicode, shouldConvertAsBijoy } from "bijoy2unicode";
 
 // Self-hosted fonts
 import "@fontsource/noto-serif-bengali/400.css";
@@ -40,119 +41,234 @@ interface QuestionEditorProps {
 
 const A4_HEIGHT_PX = (297 * 96) / 25.4;
 
-// Word থেকে Paste করা HTML পরিষ্কার এবং A4 উপযোগী করা
+// Word-এর embedded stylesheet-এর class formatting inline style-এ আনা হয়,
+// কারণ ProseMirror paste parser Word-এর <style> block / Mso class সংরক্ষণ করে না।
+function applyWordStylesheetRules(doc: Document) {
+  const styleTags = Array.from(doc.querySelectorAll("style"));
+  const rules: Array<{ selector: string; declarations: string }> = [];
+
+  styleTags.forEach((tag) => {
+    const css = tag.textContent || "";
+    const rulePattern = /([^{}]+)\{([^{}]+)\}/g;
+    let match: RegExpExecArray | null;
+    while ((match = rulePattern.exec(css)) !== null) {
+      const selectorText = match[1].trim();
+      const declarations = match[2];
+
+      // @page, @list, @font-face এবং Word-এর non-element rules বাদ।
+      if (!selectorText || selectorText.startsWith("@")) continue;
+
+      selectorText.split(",").forEach((selector) => {
+        const cleanSelector = selector.trim();
+        if (cleanSelector) {
+          rules.push({ selector: cleanSelector, declarations });
+        }
+      });
+    }
+  });
+
+  // CSS cascade-এর সাধারণ ক্রম বজায় রাখতে stylesheet order-এই apply করা হয়;
+  // element-এর নিজস্ব inline style সর্বোচ্চ priority পায়।
+  rules.forEach(({ selector, declarations }) => {
+    let elements: NodeListOf<Element>;
+    try {
+      elements = doc.querySelectorAll(selector);
+    } catch {
+      return;
+    }
+    elements.forEach((element) => {
+      if (!(element instanceof HTMLElement)) return;
+      declarations.split(";").forEach((declaration) => {
+        const colon = declaration.indexOf(":");
+        if (colon < 1) return;
+        const property = declaration.slice(0, colon).trim();
+        const value = declaration.slice(colon + 1).trim();
+        if (!property || !value || property.startsWith("mso-")) return;
+        if (!element.style.getPropertyValue(property)) {
+          element.style.setProperty(property, value);
+        }
+      });
+    });
+  });
+}
+
+// Word HTML-কে যতটা সম্ভব lossless-ভাবে TipTap-এর সমর্থিত HTML-এ normalize করা।
 function normalizeWordPaste(html: string): string {
   if (typeof window === "undefined") return html;
 
   const doc = new DOMParser().parseFromString(html, "text/html");
-
-  const pageBreakProperties = [
-    "page-break-before",
-    "page-break-after",
-    "page-break-inside",
-    "break-before",
-    "break-after",
-    "break-inside",
-    "mso-break-type",
-    "mso-pagination",
+  const paginationProperties = [
+    "page-break-before", "page-break-after", "page-break-inside",
+    "break-before", "break-after", "break-inside", "mso-break-type", "mso-pagination",
   ];
 
-  // Word-এর Page Break এবং Section Break নির্দেশনা সরানো
-  doc.body.querySelectorAll<HTMLElement>("[style]").forEach((element) => {
-    pageBreakProperties.forEach((property) => {
-      element.style.removeProperty(property);
-    });
+  // Word-এর MsoNormal/MsoTableGrid ইত্যাদি stylesheet class-এর style হারাতে দেব না।
+  applyWordStylesheetRules(doc);
 
-    // Word-এর empty page-break element পরিষ্কার
-    if (
-      ["BR", "DIV", "P"].includes(element.tagName) &&
-      !element.textContent?.trim() &&
-      !element.querySelector("img, table")
-    ) {
-      const remainingStyle = element.getAttribute("style") || "";
+  // Word stylesheet-এ সংজ্ঞায়িত SutonnyMJ/Bijoy class শনাক্ত করা।
+  const wordFontClasses = new Set<string>();
+  doc.querySelectorAll("style").forEach((styleTag) => {
+    const css = styleTag.textContent || "";
+    const rulePattern = /([^{}]+)\{([^{}]+)\}/g;
+    let match: RegExpExecArray | null;
+    while ((match = rulePattern.exec(css)) !== null) {
+      const selectorText = match[1];
+      const declarations = match[2];
 
-      if (
-        /mso-break-type|page-break|break-before|break-after/i.test(
-          remainingStyle
-        )
-      ) {
-        element.remove();
+      if (/font-family\s*:[^;}]*(sutonny|bijoy|boishakhi|bangsee)/i.test(declarations)) {
+        selectorText.split(",").forEach((selector) => {
+          const classMatch = selector.trim().match(/\.([\w-]+)/);
+          if (classMatch) wordFontClasses.add(classMatch[1]);
+        });
       }
     }
   });
 
-  // Word-এর টেবিলের নির্দিষ্ট Width / Height সরানো
-  doc.body.querySelectorAll<HTMLElement>(
-    "table, colgroup, col, tr, td, th"
-  ).forEach((element) => {
-    [
-      "width",
-      "min-width",
-      "max-width",
-      "height",
-      "min-height",
-      "max-height",
-    ].forEach((property) => {
-      element.style.removeProperty(property);
+  doc.body.querySelectorAll<HTMLElement>("[style]").forEach((element) => {
+    let hadPageBreak = false;
+    paginationProperties.forEach((property) => {
+      if (element.style.getPropertyValue(property)) {
+        hadPageBreak = true;
+        element.style.removeProperty(property);
+      }
     });
-
-    element.removeAttribute("width");
-    element.removeAttribute("height");
+    if (hadPageBreak && ["BR", "DIV", "P"].includes(element.tagName) &&
+      !element.textContent?.trim() && !element.querySelector("img, table")) {
+      element.remove();
+      return;
+    }
+    if (!element.getAttribute("style")?.trim()) element.removeAttribute("style");
   });
 
-  // Word-এর Column Width যেন A4 পেজের বাইরে না যায়
-  doc.body.querySelectorAll("table").forEach((tableElement) => {
-    const table = tableElement as HTMLTableElement;
+  // Word-এর RTL table-কে LTR করে দেওয়া যাবে না: এতে Word-এর আসল column order
+  // উল্টে যায়। Word table direction, row direction ও cell text direction আলাদা করে
+  // ধরে রাখা হচ্ছে; CSS-এও এগুলো আলাদাভাবে render হবে।
+  doc.body.querySelectorAll<HTMLTableElement>("table").forEach((table) => {
+    const readDirection = (element: HTMLElement): "rtl" | "ltr" | null => {
+      const dir = (element.getAttribute("dir") || "").toLowerCase();
+      if (dir === "rtl" || dir === "ltr") return dir;
+      const style = element.getAttribute("style") || "";
+      if (/mso-table-dir\s*:\s*rtl|direction\s*:\s*rtl/i.test(style)) return "rtl";
+      if (/mso-table-dir\s*:\s*ltr|direction\s*:\s*ltr/i.test(style)) return "ltr";
+      return null;
+    };
 
-    // Word-এর colgroup/col-এ থাকা স্থির কলাম প্রস্থ বাদ
-    table.querySelectorAll("colgroup").forEach((colgroup) => {
-      colgroup.remove();
+    const firstStructuralElement = table.querySelector("thead, tbody, tfoot, tr");
+    const firstStructuralDirection = firstStructuralElement instanceof HTMLElement
+      ? readDirection(firstStructuralElement)
+      : null;
+    const tableDirection = readDirection(table) || firstStructuralDirection;
+    if (tableDirection) {
+      table.setAttribute("dir", tableDirection);
+      table.style.setProperty("direction", tableDirection);
+    }
+    table.style.removeProperty("mso-table-dir");
+
+    table.querySelectorAll<HTMLElement>("thead, tbody, tfoot, tr").forEach((row) => {
+      const direction = readDirection(row) || tableDirection;
+      if (direction) {
+        row.setAttribute("dir", direction);
+        row.style.setProperty("direction", direction);
+      }
+      row.style.removeProperty("mso-table-dir");
     });
 
-    table.style.setProperty("width", "100%");
-    table.style.setProperty("max-width", "100%");
-    table.style.setProperty("min-width", "0");
-    table.style.setProperty("table-layout", "auto");
-    table.style.setProperty("border-collapse", "collapse");
-    table.style.setProperty("margin", "10px 0");
-
-    // প্রতিটি Cell-এর অতিরিক্ত মাপ ও Padding ঠিক করা
-    table.querySelectorAll("td, th").forEach((cellElement) => {
-      const cell = cellElement as HTMLElement;
-
-      cell.style.removeProperty("width");
-      cell.style.removeProperty("min-width");
-      cell.style.removeProperty("max-width");
-      cell.style.removeProperty("height");
-      cell.style.removeProperty("min-height");
-      cell.style.removeProperty("max-height");
-
-      cell.style.setProperty("min-width", "0");
-      cell.style.setProperty("max-width", "100%");
-      cell.style.setProperty("height", "auto");
-      cell.style.setProperty("padding", "4px");
-      cell.style.setProperty("vertical-align", "top");
-      cell.style.setProperty("overflow-wrap", "anywhere");
-      cell.style.setProperty("word-break", "normal");
-    });
-
-    // Word-এর নির্দিষ্ট Row Height বাদ
-    table.querySelectorAll("tr").forEach((rowElement) => {
-      const row = rowElement as HTMLElement;
-
-      row.style.removeProperty("height");
-      row.style.removeProperty("min-height");
-      row.style.removeProperty("max-height");
-      row.style.setProperty("height", "auto");
+    table.querySelectorAll<HTMLElement>("td, th").forEach((cell) => {
+      const direction = readDirection(cell) || tableDirection;
+      if (direction) {
+        cell.setAttribute("dir", direction);
+        cell.style.setProperty("direction", direction);
+      }
+      cell.style.removeProperty("mso-table-dir");
+      const width = cell.style.width || cell.getAttribute("width");
+      if (width && !cell.style.width) {
+        cell.style.width = /%|px|mm|cm|in/i.test(width) ? width : `${width}px`;
+      }
+      const colSpan = cell.getAttribute("colspan");
+      const rowSpan = cell.getAttribute("rowspan");
+      if (colSpan) cell.setAttribute("colspan", colSpan);
+      if (rowSpan) cell.setAttribute("rowspan", rowSpan);
     });
   });
 
+  // Word-এর VML/Shape markup TipTap-এর schema বোঝে না। যেসব shape-এ বিকল্প
+  // text/alt আছে সেগুলো মুছে না ফেলে পাঠযোগ্য fallback হিসেবে রেখে দেওয়া হয়।
+  doc.querySelectorAll("[v\\:shape], v\\:shape, [o\\:sp], o\\:sp").forEach((shape) => {
+    const fallback = shape.getAttribute("alt") || shape.getAttribute("title") || shape.textContent?.trim();
+    if (fallback) {
+      const placeholder = doc.createElement("span");
+      placeholder.setAttribute("data-word-object-fallback", "true");
+      placeholder.textContent = `[Word object: ${fallback}]`;
+      shape.replaceWith(placeholder);
+    }
+  });
+
+  // কেবল Bijoy/SutonnyMJ-চিহ্নিত টেক্সট Unicode-এ রূপান্তর।
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+  textNodes.forEach((textNode) => {
+    const original = textNode.nodeValue || "";
+    if (!original.trim()) return;
+    let node = textNode.parentElement;
+    let isBijoyFont = false;
+    while (node && node !== doc.body) {
+      const fontFamily = node.style.fontFamily || "";
+      const classMatch = Array.from(node.classList).some((name) => wordFontClasses.has(name));
+      if (/sutonny|bijoy|boishakhi|bangsee/i.test(fontFamily) || classMatch) {
+        isBijoyFont = true;
+        break;
+      }
+      node = node.parentElement;
+    }
+    if (isBijoyFont && shouldConvertAsBijoy(original, true)) {
+      textNode.nodeValue = convertBijoyToUnicode(original);
+    }
+  });
+
+  // Style block নিজেই paste output-এ না রাখলেও তার computed declarations inline করা হয়েছে।
+  doc.querySelectorAll("style").forEach((styleTag) => styleTag.remove());
   return doc.body.innerHTML;
 }
 
+// Word-এর inline CSS block, table, cell এবং textStyle-এ ধরে রাখা।
+const WordStylePreservation = Extension.create({
+  name: "wordStylePreservation",
+
+  addGlobalAttributes() {
+    return [
+      {
+        types: [
+          "paragraph",
+          "heading",
+          "listItem",
+          "bulletList",
+          "orderedList",
+          "blockquote",
+          "table",
+          "tableRow",
+          "tableCell",
+          "tableHeader",
+          "textStyle",
+        ],
+        attributes: {
+          wordStyle: {
+            default: null,
+            parseHTML: (element: HTMLElement) =>
+              element.getAttribute("style") || null,
+            renderHTML: (attributes: { wordStyle?: string | null }) =>
+              attributes.wordStyle ? { style: attributes.wordStyle } : {},
+          },
+        },
+      },
+    ];
+  },
+});
+
 // Text Direction: Paragraph, Heading এবং List-এ RTL/LTR
 const TextDirection = Extension.create({
-  name: "textDirection",
+  // StarterKit/অন্য extension-এর built-in নামের সঙ্গে সংঘর্ষ এড়াতে unique নাম।
+  name: "questionTextDirection",
 
   addGlobalAttributes() {
     return [
@@ -166,16 +282,38 @@ const TextDirection = Extension.create({
         ],
         attributes: {
           dir: {
-            default: "ltr",
+            default: null,
             parseHTML: (element: HTMLElement) =>
-              element.getAttribute("dir") || "ltr",
-            renderHTML: (attributes: { dir?: string }) => ({
-              dir: attributes.dir || "ltr",
-            }),
+              element.getAttribute("dir") ||
+              (element.style.direction as string) ||
+              null,
+            renderHTML: (attributes: { dir?: string | null }) =>
+              attributes.dir ? { dir: attributes.dir } : {},
           },
         },
       },
     ];
+  },
+});
+
+// Word table-এর direction attributes: table direction এবং cell text direction আলাদা।
+const QuestionTableDirection = Extension.create({
+  name: "questionTableDirection",
+  addGlobalAttributes() {
+    return [{
+      types: ["table", "tableRow", "tableCell", "tableHeader"],
+      attributes: {
+        dir: {
+          default: null,
+          parseHTML: (element: HTMLElement) => {
+            const value = (element.getAttribute("dir") || "").toLowerCase();
+            return value === "rtl" || value === "ltr" ? value : null;
+          },
+          renderHTML: (attributes: { dir?: string | null }) =>
+            attributes.dir ? { dir: attributes.dir } : {},
+        },
+      },
+    }];
   },
 });
 
@@ -266,6 +404,56 @@ const QuestionLineSpacing = Extension.create({
   },
 });
 
+
+// Paragraph Border: প্রতিটি paragraph node-এ আলাদা border attributes।
+const QuestionParagraphBorder = Extension.create({
+  name: "questionParagraphBorder",
+  addGlobalAttributes() {
+    return [{
+      types: ["paragraph"],
+      attributes: {
+        paragraphBorder: {
+          default: null,
+          parseHTML: (element: HTMLElement) => element.getAttribute("data-paragraph-border") || null,
+          renderHTML: (attributes: { paragraphBorder?: string | null }) => {
+            const value = attributes.paragraphBorder;
+            if (!value) return {};
+            return { "data-paragraph-border": value, style: value };
+          },
+        },
+      },
+    }];
+  },
+});
+
+const QuestionTextBorder = Mark.create({
+  name: "questionTextBorder",
+  inclusive: false,
+  parseHTML() { return [{ tag: "span[data-text-border]" }]; },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { ...HTMLAttributes, "data-text-border": "true", style: "border-bottom: 1.5px solid currentColor; padding-bottom: 1px;" }, 0];
+  },
+});
+
+// Table-এ Tab/Shift+Tab cell navigation; list-এ indent/outdent।
+const QuestionKeyboard = Extension.create({
+  name: "questionKeyboard",
+  addKeyboardShortcuts() {
+    return {
+      Tab: () => {
+        if (this.editor.isActive("table")) return this.editor.commands.goToNextCell();
+        if (this.editor.isActive("listItem")) return this.editor.commands.sinkListItem("listItem");
+        return this.editor.commands.insertContent("\t");
+      },
+      "Shift-Tab": () => {
+        if (this.editor.isActive("table")) return this.editor.commands.goToPreviousCell();
+        if (this.editor.isActive("listItem")) return this.editor.commands.liftListItem("listItem");
+        return false;
+      },
+    };
+  },
+});
+
 interface ToolButtonProps {
   editor: Editor;
   label: string;
@@ -315,14 +503,21 @@ export default function QuestionEditor({
 
   // A4 পেজের মার্জিন: ০ থেকে ১৪ মিমি
   const [pageMargin, setPageMargin] = useState(14);
+  const [paragraphBorderColor, setParagraphBorderColor] = useState("#334155");
+  const [paragraphBorderWidth, setParagraphBorderWidth] = useState(1.5);
 
   const editor = useEditor({
     immediatelyRender: false,
 
     extensions: [
-      StarterKit,
+      // Tiptap v3 StarterKit-এর built-in Link ও Underline বন্ধ; নিচে আলাদাভাবে configure করা আছে।
+      StarterKit.configure({
+        link: false,
+        underline: false,
+      }),
       Underline,
       TextStyle,
+      WordStylePreservation,
       QuestionFont,
       QuestionOrderedList,
       QuestionLineSpacing,
@@ -358,6 +553,10 @@ export default function QuestionEditor({
       Subscript,
       Superscript,
       TextDirection,
+      QuestionTextBorder,
+      QuestionParagraphBorder,
+      QuestionTableDirection,
+      QuestionKeyboard,
     ],
 
     content,
@@ -496,11 +695,40 @@ export default function QuestionEditor({
 
   // Font Size
   const applyFontSize = (fontSize: string) => {
-    editor
-      .chain()
-      .focus()
-      .setMark("textStyle", { fontSize })
-      .run();
+    editor.chain().focus().setMark("textStyle", { fontSize }).run();
+  };
+
+  // নির্বাচিত এক বা একাধিক paragraph-এ border প্রয়োগ।
+  const applyParagraphBorder = (sides: Array<"top" | "bottom" | "left" | "right">) => {
+    const borderValue = sides.length
+      ? sides.map((side) => `border-${side}: ${paragraphBorderWidth}px solid ${paragraphBorderColor}`).join("; ") + "; padding: 5px 8px; box-sizing: border-box; width: 100%;"
+      : null;
+
+    editor.chain().focus().command(({ tr, state }) => {
+      const { selection } = state;
+      const paragraphPositions = new Set<number>();
+
+      if (selection.empty) {
+        for (let depth = selection.$from.depth; depth >= 0; depth--) {
+          if (selection.$from.node(depth).type.name === "paragraph") {
+            paragraphPositions.add(selection.$from.before(depth));
+            break;
+          }
+        }
+      } else {
+        state.doc.nodesBetween(selection.from, selection.to, (node, pos) => {
+          if (node.type.name === "paragraph") paragraphPositions.add(pos);
+        });
+      }
+
+      paragraphPositions.forEach((pos) => {
+        const node = tr.doc.nodeAt(pos);
+        if (node?.type.name === "paragraph") {
+          tr.setNodeMarkup(pos, undefined, { ...node.attrs, paragraphBorder: borderValue });
+        }
+      });
+      return paragraphPositions.size > 0;
+    }).run();
   };
 
   return (
@@ -723,6 +951,29 @@ export default function QuestionEditor({
             <option value="2.5">Line 2.5</option>
           </select>
 
+ <ToolButton
+            editor={editor}
+            label="Text Border"
+            active={editor.isActive("questionTextBorder")}
+            onClick={() => editor.chain().focus().toggleMark("questionTextBorder").run()}
+          />
+
+          {/* Paragraph Border controls */}
+          <div className="flex shrink-0 flex-wrap items-center gap-1 rounded-md border border-gray-300 bg-white p-1">
+            <span className="px-2 text-xs font-semibold text-gray-700">Paragraph Border</span>
+            <ToolButton editor={editor} label="উপরে" onClick={() => applyParagraphBorder(["top"])} />
+            <ToolButton editor={editor} label="নিচে" onClick={() => applyParagraphBorder(["bottom"])} />
+            <ToolButton editor={editor} label="বামে" onClick={() => applyParagraphBorder(["left"])} />
+            <ToolButton editor={editor} label="ডানে" onClick={() => applyParagraphBorder(["right"])} />
+            <ToolButton editor={editor} label="চারদিকে" onClick={() => applyParagraphBorder(["top", "bottom", "left", "right"])} />
+            <ToolButton editor={editor} label="উপরে-নিচে" onClick={() => applyParagraphBorder(["top", "bottom"])} />
+            <ToolButton editor={editor} label="বর্ডার সরান" onClick={() => applyParagraphBorder([])} />
+            <input type="color" aria-label="Paragraph border color" title="বর্ডারের রং" disabled={!editable} value={paragraphBorderColor} onChange={(event) => setParagraphBorderColor(event.target.value)} className="h-8 w-9 cursor-pointer rounded border border-gray-300 p-0.5" />
+            <select aria-label="Paragraph border thickness" title="বর্ডারের পুরুত্ব" disabled={!editable} value={paragraphBorderWidth} onChange={(event) => setParagraphBorderWidth(Number(event.target.value))} className="rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700">
+              <option value={1}>পাতলা</option><option value={1.5}>মাঝারি</option><option value={2}>মোটা</option><option value={3}>আরও মোটা</option>
+            </select>
+          </div>
+          
           {/* Remaining Formatting Options */}
           <ToolButton
             editor={editor}
@@ -977,6 +1228,12 @@ export default function QuestionEditor({
           margin: 0 0 10px;
         }
 
+        .question-editor-content p[data-paragraph-border] {
+          width: 100%;
+          box-sizing: border-box;
+          break-inside: avoid;
+        }
+
         .question-editor-content h1 {
           font-size: 1.8rem;
           font-weight: 700;
@@ -1097,32 +1354,54 @@ export default function QuestionEditor({
           color: #64748b;
         }
 
-        /* Word Table: A4-এর ভেতরে স্বাভাবিক প্রস্থ */
+        /* Word Table: source width, borders, cell padding ও alignment অক্ষত রেখে A4-এ সীমাবদ্ধ */
         .question-editor-content table {
           border-collapse: collapse;
-          width: 100%;
+          border-spacing: 0;
+          width: auto;
           max-width: 100%;
           min-width: 0;
-          margin: 10px 0;
+          margin: 8px 0;
           table-layout: auto;
-          overflow: visible;
+          box-sizing: border-box;
         }
 
         .question-editor-content .tableWrapper {
           width: 100%;
           max-width: 100%;
-          overflow-x: visible;
+          overflow-x: auto;
         }
+
+        /* Word-এর table direction এবং cell-এর text direction পৃথকভাবে বজায় থাকবে। */
+        .question-editor-content table[dir="rtl"] { direction: rtl; }
+        .question-editor-content table[dir="ltr"] { direction: ltr; }
+        .question-editor-content tr[dir="rtl"],
+        .question-editor-content td[dir="rtl"],
+        .question-editor-content th[dir="rtl"] { direction: rtl; }
+        .question-editor-content tr[dir="ltr"],
+        .question-editor-content td[dir="ltr"],
+        .question-editor-content th[dir="ltr"] { direction: ltr; }
 
         .question-editor-content td,
         .question-editor-content th {
           border: 1px solid #9ca3af;
-          padding: 4px;
           vertical-align: top;
           min-width: 0;
           max-width: 100%;
-          overflow-wrap: anywhere;
+          padding: 3px 5px;
+          overflow-wrap: break-word;
           word-break: normal;
+          box-sizing: border-box;
+        }
+
+        .question-editor-content td > p,
+        .question-editor-content th > p {
+          margin: 0 0 3px;
+        }
+
+        .question-editor-content td > p:last-child,
+        .question-editor-content th > p:last-child {
+          margin-bottom: 0;
         }
 
         .question-editor-content th {
@@ -1180,7 +1459,7 @@ export default function QuestionEditor({
 
           .question-editor-content table {
             max-width: 100%;
-            table-layout: auto;
+            break-inside: auto;
           }
         }
       `}</style>
