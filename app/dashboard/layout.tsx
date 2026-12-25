@@ -63,7 +63,6 @@ export default function DashboardLayout({
       if (authError || !user) {
         setRole(null);
         setStatus(null);
-        setRoleLoading(false);
         return;
       }
 
@@ -128,7 +127,6 @@ export default function DashboardLayout({
   const hasDashboardAccess =
     isAdmin || isApprovedTeacher || isStudent;
 
-  // Admin-এর অপেক্ষমাণ আবেদন ও প্রশ্ন গণনা।
   const loadPendingCounts = useCallback(async () => {
     if (!isAdmin) {
       setPendingTeachers(0);
@@ -168,8 +166,6 @@ export default function DashboardLayout({
     }
   }, [isAdmin]);
 
-  // Pending count: প্রথমবার, Realtime, Route change,
-  // Browser focus এবং প্রতি ১০ সেকেন্ডে স্বয়ংক্রিয় আপডেট।
   useEffect(() => {
     if (!isAdmin) {
       setPendingTeachers(0);
@@ -203,8 +199,8 @@ export default function DashboardLayout({
           void loadPendingCounts();
         }
       )
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
+      .subscribe((channelStatus) => {
+        if (channelStatus === "SUBSCRIBED") {
           void loadPendingCounts();
         }
       });
@@ -232,7 +228,6 @@ export default function DashboardLayout({
       );
 
       window.clearInterval(refreshInterval);
-
       void supabase.removeChannel(channel);
     };
   }, [isAdmin, loadPendingCounts, pathname]);
@@ -434,6 +429,7 @@ export default function DashboardLayout({
               : "Student — Inactive"
             : "User";
 
+  // Account loading screen
   if (roleLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-100 dark:bg-gray-900">
@@ -463,6 +459,8 @@ export default function DashboardLayout({
   return (
     <div className={darkMode ? "dark" : ""}>
       <div className="flex min-h-screen bg-gray-100 dark:bg-gray-900">
+
+        {/* Sidebar */}
         <aside
           className={`fixed inset-y-0 left-0 z-20 flex h-dvh w-64 flex-col overflow-hidden bg-white p-6 shadow-lg transition-transform duration-300 dark:bg-gray-800 md:translate-x-0 ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full"
@@ -475,7 +473,7 @@ export default function DashboardLayout({
 
             <button
               type="button"
-              className="text-gray-600 dark:text-gray-200 md:hidden"
+              className="flex h-10 w-10 items-center justify-center rounded-md text-gray-600 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700 md:hidden"
               onClick={() => setSidebarOpen(false)}
               aria-label="Close sidebar"
             >
@@ -554,31 +552,37 @@ export default function DashboardLayout({
           </div>
         </aside>
 
+        {/* Sidebar Overlay */}
         {sidebarOpen && (
           <div
             className="fixed inset-0 z-10 bg-black/50 md:hidden"
             onClick={() => setSidebarOpen(false)}
+            aria-hidden="true"
           />
         )}
 
         <div className="flex min-w-0 flex-1 flex-col md:ml-64">
-          <header className="sticky top-0 z-10 flex items-center justify-between bg-white p-4 shadow-md dark:bg-gray-800 md:hidden">
+
+          {/* Mobile Fixed Header */}
+          <header className="fixed inset-x-0 top-0 z-50 flex h-16 w-full items-center justify-between bg-white px-4 shadow-md dark:bg-gray-800 md:hidden">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open sidebar"
+              className="relative z-[60] flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-800 hover:bg-gray-100 dark:text-white dark:hover:bg-gray-700"
             >
-              <FiMenu size={24} className="text-gray-700 dark:text-white" />
+              <FiMenu size={28} />
             </button>
 
             <h1 className="text-xl font-bold text-green-600 dark:text-green-400">
               QmqBank
             </h1>
 
-            <div className="w-6" />
+            <div className="h-11 w-11 shrink-0" />
           </header>
 
-          <main className="min-w-0 flex-1 overflow-x-clip p-4 md:p-6">
+          {/* Main Content */}
+          <main className="min-w-0 flex-1 overflow-x-clip px-4 pb-4 pt-20 md:p-6">
             {children}
           </main>
         </div>

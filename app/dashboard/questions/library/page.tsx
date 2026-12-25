@@ -381,18 +381,38 @@ export default function QuestionLibraryPage() {
     `;
   }
 
+
+
   function getExportStyles() {
     return `
-      * {
-        box-sizing: border-box;
+      @page {
+        size: A4 portrait;
+        margin: 14mm;
       }
 
       html,
       body {
         margin: 0;
         padding: 0;
-        color: #111827;
         background: #ffffff;
+        color: #111827;
+      }
+
+      .paper {
+        width: 100%;
+        margin: 0;
+        padding: 0;
+      }
+
+      .question-paper,
+      .question-library-content {
+        width: 100%;
+        margin: 0;
+        padding: 0;
+      }
+
+      /* A4 preview-এর ডিফল্ট typography */
+      .question-library-content {
         font-family:
           "Noto Sans Bengali",
           "Nirmala UI",
@@ -402,94 +422,12 @@ export default function QuestionLibraryPage() {
           sans-serif;
         font-size: 12pt;
         line-height: 1.8;
-      }
-
-      .paper {
-        width: 100%;
-        margin: 0 auto;
-      }
-
-      .question-paper {
-        width: 100%;
-        margin: 0;
-        padding: 0;
-        background: #ffffff;
-      }
-
-      .question-library-content {
-        width: 100%;
         color: #111827;
-        font-size: 12pt;
-        line-height: 1.8;
-        overflow-wrap: normal;
-        word-wrap: normal;
       }
 
-      .question-library-content p {
-        margin: 6pt 0;
-      }
-
-      .question-library-content h1 {
-        font-size: 20pt;
-        font-weight: 700;
-        margin: 14pt 0;
-      }
-
-      .question-library-content h2 {
-        font-size: 16pt;
-        font-weight: 700;
-        margin: 12pt 0;
-      }
-
-      .question-library-content h3 {
-        font-size: 14pt;
-        font-weight: 700;
-        margin: 10pt 0;
-      }
-
-      .question-library-content strong {
-        font-weight: 700;
-      }
-
-      .question-library-content em {
-        font-style: italic;
-      }
-
-      .question-library-content u {
-        text-decoration: underline;
-      }
-
-      .question-library-content ul {
-        list-style: disc;
-        padding-left: 24pt;
-      }
-
-      .question-library-content ol {
-        list-style: decimal;
-        padding-left: 24pt;
-      }
-
-      .question-library-content li {
-        margin: 3pt 0;
-      }
-
-      .question-library-content table {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 12pt 0;
-        table-layout: auto;
-      }
-
-      .question-library-content th,
-      .question-library-content td {
-        border: 1px solid #777777;
-        padding: 5pt;
-        text-align: inherit;
-        vertical-align: top;
-      }
-
-      .question-library-content th {
-        font-weight: bold;
+      /* QuestionEditor-এর inline formatting অক্ষুণ্ণ */
+      .question-library-content [style] {
+        /* Inline styles are intentionally preserved. */
       }
 
       .question-library-content img {
@@ -497,10 +435,8 @@ export default function QuestionLibraryPage() {
         height: auto;
       }
 
-      .question-library-content blockquote {
-        border-left: 3px solid #9ca3af;
-        margin: 12pt 0;
-        padding-left: 12pt;
+      .question-library-content table {
+        max-width: 100%;
       }
 
       .question-library-content [dir="rtl"] {
@@ -513,77 +449,68 @@ export default function QuestionLibraryPage() {
         text-align: left;
       }
 
-      .question-library-content mark {
-        background: #fef08a;
-      }
-
-      @page {
-        size: A4 portrait;
-        margin: 14mm;
-      }
-
       @media print {
         html,
         body {
-          width: auto;
-          margin: 0 !important;
-          padding: 0 !important;
           background: #ffffff !important;
           -webkit-print-color-adjust: exact;
           print-color-adjust: exact;
-        }
-
-        .paper {
-          width: 100%;
-          margin: 0;
-        }
-
-        .question-paper {
-          page-break-after: auto;
-          break-after: auto;
-        }
-
-        .question-library-content table {
-          page-break-inside: auto;
-          break-inside: auto;
-        }
-
-        .question-library-content tr,
-        .question-library-content img {
-          page-break-inside: avoid;
-          break-inside: avoid;
-        }
-
-        .question-library-content h1,
-        .question-library-content h2,
-        .question-library-content h3 {
-          page-break-after: avoid;
-          break-after: avoid;
-        }
-
-        .question-library-content p {
-          orphans: 2;
-          widows: 2;
         }
       }
     `;
   }
 
+
+
   function downloadWord(question: Question) {
     const documentHtml = `
       <!DOCTYPE html>
-      <html lang="bn">
+      <html
+        lang="bn"
+        xmlns:o="urn:schemas-microsoft-com:office:office"
+        xmlns:w="urn:schemas-microsoft-com:office:word"
+        xmlns="http://www.w3.org/TR/REC-html40"
+      >
       <head>
         <meta charset="UTF-8" />
         <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
         <meta name="ProgId" content="Word.Document" />
-        <title>Question</title>
-        <style>${getExportStyles()}</style>
+        <meta name="Generator" content="Microsoft Word" />
+        <meta name="Originator" content="Microsoft Word" />
+
+        <!-- Word page settings -->
+        <!--[if gte mso 9]>
+        <xml>
+          <w:WordDocument>
+            <w:View>Print</w:View>
+            <w:ValidateAgainstSchemas/>
+            <w:SaveIfXMLInvalid>false</w:SaveIfXMLInvalid>
+            <w:IgnoreMixedContent>false</w:IgnoreMixedContent>
+            <w:AlwaysShowPlaceholderText>false</w:AlwaysShowPlaceholderText>
+            <w:DoNotPromoteQF/>
+            <w:Compatibility>
+              <w:BreakWrappedTables/>
+              <w:SnapToGridInCell/>
+              <w:WrapTextWithPunct/>
+              <w:UseAsianBreakRules/>
+              <w:DontGrowAutofit/>
+            </w:Compatibility>
+          </w:WordDocument>
+        </xml>
+        <![endif]-->
+
+        <title>${safeFileName(question.subject || "question")}</title>
+        <style>
+          ${getExportStyles()}
+        </style>
       </head>
+
       <body>
-        <main class="paper">
-          ${getDocumentHtml(question)}
-        </main>
+        <div class="WordSection1">
+          <main class="paper">
+            ${getDocumentHtml(question)}
+          </main>
+        </div>
       </body>
       </html>
     `;
@@ -607,8 +534,9 @@ export default function QuestionLibraryPage() {
 
     window.setTimeout(() => {
       URL.revokeObjectURL(url);
-    }, 1000);
+    }, 2000);
   }
+
 
   function printQuestion(question: Question) {
     const printWindow = window.open("", "_blank");
@@ -1051,92 +979,15 @@ export default function QuestionLibraryPage() {
         </div>
       )}
 
-      <style jsx global>{`
+<style jsx global>{`
         .question-library-content {
-          overflow-wrap: anywhere;
-          word-wrap: break-word;
-        }
-
-        .question-library-content p {
-          margin: 0.5rem 0;
-        }
-
-        .question-library-content h1 {
-          font-size: 1.5rem;
-          font-weight: 700;
-          margin: 1rem 0;
-        }
-
-        .question-library-content h2 {
-          font-size: 1.25rem;
-          font-weight: 700;
-          margin: 0.75rem 0;
-        }
-
-        .question-library-content h3 {
-          font-size: 1.1rem;
-          font-weight: 700;
-          margin: 0.65rem 0;
-        }
-
-        .question-library-content strong {
-          font-weight: 700;
-        }
-
-        .question-library-content em {
-          font-style: italic;
-        }
-
-        .question-library-content u {
-          text-decoration: underline;
-        }
-
-        .question-library-content ul {
-          list-style: disc;
-          padding-left: 1.5rem;
-        }
-
-        .question-library-content ol {
-          list-style: decimal;
-          padding-left: 1.5rem;
-        }
-
-        .question-library-content table {
           width: 100%;
-          border-collapse: collapse;
-          margin: 1rem 0;
-        }
-
-        .question-library-content th,
-        .question-library-content td {
-          border: 1px solid #9ca3af;
-          padding: 0.5rem;
-          text-align: inherit;
-          vertical-align: top;
+          min-width: 0;
         }
 
         .question-library-content img {
           max-width: 100%;
           height: auto;
-        }
-
-        .question-library-content blockquote {
-          border-left: 3px solid #9ca3af;
-          margin: 1rem 0;
-          padding-left: 1rem;
-        }
-
-        .question-library-content [dir="rtl"] {
-          direction: rtl;
-          text-align: right;
-        }
-
-        .question-library-content [dir="ltr"] {
-          direction: ltr;
-        }
-
-        .question-library-content mark {
-          background: #fef08a;
         }
 
         .a4-preview-paper {
@@ -1154,70 +1005,16 @@ export default function QuestionLibraryPage() {
         }
 
         .a4-preview-content {
+          box-sizing: border-box;
+          width: 210mm;
+          min-height: 297mm;
+          background: transparent;
           color: #111827;
-          font-family:
-            "Noto Sans Bengali",
-            "Nirmala UI",
-            "SolaimanLipi",
-            "Vrinda",
-            Arial,
-            sans-serif;
-          font-size: 12pt;
-          line-height: 1.8;
-          overflow-wrap: normal;
-          word-wrap: normal;
-        }
-
-        .a4-preview-content p {
-          margin: 6pt 0;
-        }
-
-        .a4-preview-content h1 {
-          font-size: 20pt;
-          font-weight: 700;
-          margin: 14pt 0;
-        }
-
-        .a4-preview-content h2 {
-          font-size: 16pt;
-          font-weight: 700;
-          margin: 12pt 0;
-        }
-
-        .a4-preview-content h3 {
-          font-size: 14pt;
-          font-weight: 700;
-          margin: 10pt 0;
-        }
-
-        .a4-preview-content table {
-          width: 100%;
-          border-collapse: collapse;
-          margin: 12pt 0;
-          table-layout: auto;
-        }
-
-        .a4-preview-content th,
-        .a4-preview-content td {
-          border: 1px solid #777777;
-          padding: 5pt;
-          text-align: inherit;
-          vertical-align: top;
         }
 
         .a4-preview-content img {
           max-width: 100%;
           height: auto;
-        }
-
-        .a4-preview-content [dir="rtl"] {
-          direction: rtl;
-          text-align: right;
-        }
-
-        .a4-preview-content [dir="ltr"] {
-          direction: ltr;
-          text-align: left;
         }
       `}</style>
     </main>

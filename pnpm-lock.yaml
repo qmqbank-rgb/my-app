@@ -116,6 +116,9 @@ importers:
       bcryptjs:
         specifier: ^3.0.2
         version: 3.0.2
+      bijoy2unicode:
+        specifier: ^1.1.1
+        version: 1.1.1
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -1587,6 +1590,11 @@ packages:
 
   bcryptjs@3.0.2:
     resolution: {integrity: sha512-k38b3XOZKv60C4E2hVsXTolJWfkGRMbILBIe2IBITXciy5bOsTKot5kDrf3ZfufQtQOUN5mXceUEpU1rTl9Uog==}
+    hasBin: true
+
+  bijoy2unicode@1.1.1:
+    resolution: {integrity: sha512-nl3j5EGr1gWFnOuKRLbpFhfrehdj4zqsisv/kUaMwuW9rPUM11lj08AheAfSEcaqi4SagKyS4xr9s58B0aCGCg==}
+    engines: {node: '>=18'}
     hasBin: true
 
   binary-extensions@2.3.0:
@@ -4964,6 +4972,10 @@ snapshots:
       node-gyp-build: 4.8.4
 
   bcryptjs@3.0.2: {}
+
+  bijoy2unicode@1.1.1:
+    dependencies:
+      jszip: 3.10.2
 
   binary-extensions@2.3.0: {}
 

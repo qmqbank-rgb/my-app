@@ -46,6 +46,7 @@
     "@tiptap/starter-kit": "^3.35.2",
     "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.2",
+    "bijoy2unicode": "^1.1.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cookie": "^1.0.2",

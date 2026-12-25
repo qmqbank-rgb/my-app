@@ -232,11 +232,32 @@ export default function QuestionApprovalPage() {
         .eq("status", "pending")
         .select("id");
 
-      if (updateError) throw updateError;
+      if (updateError) {
+        // Supabase/PostgREST error-এর আসল তথ্য আলাদা করে লগ ও UI-তে দেখানো হবে।
+        console.error("QUESTION STATUS UPDATE ERROR", {
+          message: updateError.message,
+          code: updateError.code,
+          details: updateError.details,
+          hint: updateError.hint,
+        });
+
+        const errorDetails = [
+          updateError.message,
+          updateError.details,
+          updateError.hint,
+          updateError.code ? `Code: ${updateError.code}` : "",
+        ]
+          .filter(Boolean)
+          .join(" | ");
+
+        throw new Error(
+          errorDetails || "ডাটাবেস প্রশ্নের অবস্থা পরিবর্তন করতে পারেনি।"
+        );
+      }
 
       if (!data || data.length === 0) {
         throw new Error(
-          "প্রশ্নটি পরিবর্তন করা যায়নি। এটি হয়তো ইতিমধ্যে পরিবর্তিত হয়েছে অথবা আপনার অনুমতি নেই।"
+          "কোনো প্রশ্ন আপডেট হয়নি। প্রশ্নটি Pending আছে কি না এবং Admin অনুমতি/RLS Policy ঠিক আছে কি না যাচাই করুন।"
         );
       }
 
@@ -249,14 +270,16 @@ export default function QuestionApprovalPage() {
           ? "প্রশ্নটি সফলভাবে অনুমোদিত হয়েছে।"
           : "প্রশ্নটি বাতিল করা হয়েছে।"
       );
-    } catch (err) {
-      console.error(err);
-
-      setError(
+    } catch (err: unknown) {
+      const errorMessage =
         err instanceof Error
           ? err.message
-          : "প্রশ্নের অবস্থা পরিবর্তন করা যায়নি।"
-      );
+          : typeof err === "string"
+            ? err
+            : "প্রশ্নের অবস্থা পরিবর্তন করা যায়নি।";
+
+      console.error("STATUS UPDATE FAILED:", errorMessage, err);
+      setError(errorMessage);
     } finally {
       setProcessingId(null);
     }
