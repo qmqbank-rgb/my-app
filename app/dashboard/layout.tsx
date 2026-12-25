@@ -464,11 +464,11 @@ export default function DashboardLayout({
     <div className={darkMode ? "dark" : ""}>
       <div className="flex min-h-screen bg-gray-100 dark:bg-gray-900">
         <aside
-          className={`fixed inset-y-0 left-0 z-20 flex w-64 flex-col bg-white p-6 shadow-lg transition-transform duration-300 dark:bg-gray-800 md:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-20 flex h-dvh w-64 flex-col overflow-hidden bg-white p-6 shadow-lg transition-transform duration-300 dark:bg-gray-800 md:translate-x-0 ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
-          <div className="mb-8 flex items-center justify-between">
+          <div className="mb-8 flex shrink-0 items-center justify-between">
             <h1 className="text-2xl font-bold text-green-600 dark:text-green-400">
               QmqBank
             </h1>
@@ -483,19 +483,20 @@ export default function DashboardLayout({
             </button>
           </div>
 
-          <div className="mb-5 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500 dark:bg-gray-700 dark:text-gray-300">
+          <div className="mb-5 shrink-0 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500 dark:bg-gray-700 dark:text-gray-300">
             {roleLabel}
           </div>
 
           {!hasDashboardAccess && (
-            <div className="mb-4 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950 dark:text-yellow-200">
+            <div className="mb-4 shrink-0 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950 dark:text-yellow-200">
               {role === "teacher" && status === "pending"
                 ? "আপনার শিক্ষক অ্যাকাউন্ট অনুমোদনের অপেক্ষায় আছে।"
                 : "আপনার অ্যাকাউন্ট বর্তমানে সক্রিয় নেই।"}
             </div>
           )}
 
-          <nav className="flex flex-1 flex-col gap-2">
+          {/* Scrollable Menu */}
+          <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1 pb-3 [scrollbar-width:thin]">
             {menuItems.map((item) => {
               const isActive =
                 pathname === item.href ||
@@ -532,7 +533,8 @@ export default function DashboardLayout({
             })}
           </nav>
 
-          <div className="mt-6 space-y-3">
+          {/* Fixed Bottom Actions */}
+          <div className="mt-3 shrink-0 space-y-3 border-t border-gray-200 pt-3 dark:border-gray-700">
             <button
               type="button"
               onClick={() => setDarkMode(!darkMode)}
