@@ -55,7 +55,7 @@ interface LockMessage {
   lock_message: string;
 }
 
-type UserRole = "student" | "admin" | "super_admin";
+type UserRole = "student" | "teacher" | "admin" | "super_admin";
 
 function safeFileName(value: string) {
   return (
@@ -90,8 +90,10 @@ export default function QuestionLibraryPage() {
   const [selectedExamType, setSelectedExamType] = useState("");
   const [search, setSearch] = useState("");
 
-  const isAdmin =
-    userRole === "admin" || userRole === "super_admin";
+  const canExport =
+    userRole === "teacher" ||
+    userRole === "admin" ||
+    userRole === "super_admin";
 
   const loadQuestions = useCallback(async () => {
     setLoading(true);
@@ -116,21 +118,31 @@ export default function QuestionLibraryPage() {
         .eq("id", user.id)
         .single();
 
-      if (
-        profileError ||
-        !profile ||
-        profile.status !== "active"
-      ) {
+      if (profileError || !profile) {
+        setError("আপনার অ্যাকাউন্টের তথ্য পাওয়া যায়নি।");
+        return;
+      }
+
+      const role = String(profile.role || "").toLowerCase();
+      const status = String(profile.status || "").toLowerCase();
+
+      const hasAccess =
+        (role === "student" && status === "active") ||
+        (role === "teacher" &&
+          (status === "approved" || status === "active")) ||
+        ((role === "admin" || role === "super_admin") &&
+          status === "active");
+
+      if (!hasAccess) {
         setError(
           "আপনার অ্যাকাউন্টটি সক্রিয় নয় অথবা প্রবেশের অনুমতি নেই।"
         );
         return;
       }
 
-      const role = String(profile.role || "").toLowerCase();
-
       if (
         role !== "student" &&
+        role !== "teacher" &&
         role !== "admin" &&
         role !== "super_admin"
       ) {
@@ -381,8 +393,6 @@ export default function QuestionLibraryPage() {
     `;
   }
 
-
-
   function getExportStyles() {
     return `
       @page {
@@ -411,7 +421,6 @@ export default function QuestionLibraryPage() {
         padding: 0;
       }
 
-      /* A4 preview-এর ডিফল্ট typography */
       .question-library-content {
         font-family:
           "Noto Sans Bengali",
@@ -425,7 +434,6 @@ export default function QuestionLibraryPage() {
         color: #111827;
       }
 
-      /* QuestionEditor-এর inline formatting অক্ষুণ্ণ */
       .question-library-content [style] {
         /* Inline styles are intentionally preserved. */
       }
@@ -460,8 +468,6 @@ export default function QuestionLibraryPage() {
     `;
   }
 
-
-
   function downloadWord(question: Question) {
     const documentHtml = `
       <!DOCTYPE html>
@@ -478,7 +484,6 @@ export default function QuestionLibraryPage() {
         <meta name="Generator" content="Microsoft Word" />
         <meta name="Originator" content="Microsoft Word" />
 
-        <!-- Word page settings -->
         <!--[if gte mso 9]>
         <xml>
           <w:WordDocument>
@@ -536,7 +541,6 @@ export default function QuestionLibraryPage() {
       URL.revokeObjectURL(url);
     }, 2000);
   }
-
 
   function printQuestion(question: Question) {
     const printWindow = window.open("", "_blank");
@@ -684,7 +688,6 @@ export default function QuestionLibraryPage() {
             </div>
           </div>
 
-          {/* নতুন প্রশ্ন তৈরির ফর্মের মতো ফিল্টার */}
           <section className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900">
             <h2 className="mb-4 font-semibold text-gray-800 dark:text-white">
               প্রশ্ন খুঁজুন
@@ -882,7 +885,7 @@ export default function QuestionLibraryPage() {
                     </div>
                   )}
 
-                  {isAdmin && (
+                  {canExport && (
                     <div className="flex flex-wrap gap-2 border-t border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800">
                       <button
                         type="button"
@@ -979,7 +982,7 @@ export default function QuestionLibraryPage() {
         </div>
       )}
 
-<style jsx global>{`
+      <style jsx global>{`
         .question-library-content {
           width: 100%;
           min-width: 0;
