@@ -5,6 +5,7 @@ import { SessionProvider } from 'next-auth/react';
 import { UserProvider } from '../context/UserContext';
 import { DarkModeProvider } from '@/context/DarkModeContext';
 import Navbar from '@/components/Navbar';
+import PWARegister from '@/components/PWARegister';
 import './globals.css';
 
 interface RootLayoutProps {
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
         <link rel="preload" href="/qmqbank_logo.svg" as="image" />
       </head>
       <body>
+        <PWARegister />
         <SessionProvider>
           <UserProvider>
             <DarkModeProvider>
