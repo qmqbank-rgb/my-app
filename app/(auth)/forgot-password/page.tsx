@@ -1,3 +1,4 @@
+
 'use client';
 
 import { useState } from 'react';
@@ -18,18 +19,18 @@ export default function ForgotPasswordPage() {
     setMessage(null);
 
     try {
-      // ✅ নিশ্চিত কর redirect path ঠিক আছে
-      const redirectTo =
-        process.env.NEXT_PUBLIC_SUPABASE_RESET_PASSWORD_REDIRECT ??
-        `${window.location.origin}/reset-password`; // (auth) route group URL এ দেখা যায় না
+      const redirectTo = `${window.location.origin}/reset-password`;
 
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo,
-      });
+      const { error: resetError } =
+        await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo,
+        });
 
       if (resetError) throw resetError;
 
-      setMessage('✅ Password reset email sent. Please check your inbox.');
+      setMessage(
+        'Password reset email sent. Please check your inbox.'
+      );
     } catch (err: unknown) {
       if (err instanceof Error) setError(err.message);
       else if (typeof err === 'string') setError(err);
@@ -57,13 +58,20 @@ export default function ForgotPasswordPage() {
           />
 
           {error && (
-            <p className="text-sm text-red-600 dark:text-red-400 text-center">{error}</p>
-          )}
-          {message && (
-            <p className="text-sm text-green-600 dark:text-green-400 text-center">{message}</p>
+            <p className="text-sm text-red-600 dark:text-red-400 text-center">
+              {error}
+            </p>
           )}
 
-          <SubmitButton loading={loading}>Send Reset Email</SubmitButton>
+          {message && (
+            <p className="text-sm text-green-600 dark:text-green-400 text-center">
+              {message}
+            </p>
+          )}
+
+          <SubmitButton loading={loading}>
+            Send Reset Email
+          </SubmitButton>
         </form>
       </div>
     </div>
